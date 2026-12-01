@@ -360,7 +360,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           {config.crmUrl && canEdit && (
             <a
               className="button"
-              href={config.crmUrl}
+              href={new URL("/objects/clinicalPatients", config.crmUrl).href}
               target="_blank"
               rel="noreferrer"
             >

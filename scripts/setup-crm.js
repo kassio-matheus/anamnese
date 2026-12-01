@@ -101,9 +101,37 @@ try {
     ["profileNotes", 260],
   ]);
   const order = [...layout.keys()];
+  const originalViewName = "All Pacientes";
+  const displayName = "Todos os pacientes";
   for (const view of getViews.filter(
-    (item) => item.key === "INDEX" || item.type === "FIELDS_WIDGET",
+    (item) =>
+      item.type === "FIELDS_WIDGET" ||
+      (item.type === "TABLE" &&
+        (item.key === "INDEX" ||
+          [originalViewName, displayName].includes(item.name))),
   )) {
+    if (view.type === "TABLE") {
+      const viewFields = new Set(
+        view.viewFields.map(({ fieldMetadataId }) => fieldMetadataId),
+      );
+      for (const [fieldMetadataId, name] of fieldNames) {
+        if (!layout.has(name) || viewFields.has(fieldMetadataId)) continue;
+        await graph(
+          `mutation Configure($input: CreateViewFieldInput!) {
+          createViewField(input: $input) { id }
+        }`,
+          {
+            input: {
+              fieldMetadataId,
+              viewId: view.id,
+              isVisible: true,
+              size: layout.get(name),
+              position: order.indexOf(name),
+            },
+          },
+        );
+      }
+    }
     for (const field of view.viewFields) {
       const name = fieldNames.get(field.fieldMetadataId);
       const isVisible = layout.has(name);
@@ -122,6 +150,14 @@ try {
         updateViewField(input: $input) { id }
       }`,
         { input: { id: field.id, update: { position, isVisible, size } } },
+      );
+    }
+    if (view.type === "TABLE" && view.name === originalViewName) {
+      await graph(
+        `mutation Configure($id: String!, $input: UpdateViewInput!) {
+        updateView(id: $id, input: $input) { id }
+      }`,
+        { id: view.id, input: { name: displayName } },
       );
     }
   }
