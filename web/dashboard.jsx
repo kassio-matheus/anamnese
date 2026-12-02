@@ -37,6 +37,7 @@ import {
   SelectFilter,
   statuses,
   useLoad,
+  VisitPdfActions,
 } from "./shared";
 
 const barValues = [
@@ -80,6 +81,7 @@ export function VisitTable({
   visits,
   go,
   showPatient = true,
+  pdfBase,
   empty = "Nenhuma consulta por aqui",
 }) {
   if (!visits.length)
@@ -101,6 +103,7 @@ export function VisitTable({
               Data <ArrowDown size={12} />
             </TableHead>
             <TableHead>Status</TableHead>
+            {pdfBase && <TableHead>Anamnese em PDF</TableHead>}
             <TableHead>
               <span className="sr-only">Abrir</span>
             </TableHead>
@@ -132,6 +135,7 @@ export function VisitTable({
               <TableCell>
                 <Badge status={visit.status} />
               </TableCell>
+              {pdfBase && <TableCell>{visit.status === "approved" ? <VisitPdfActions base={pdfBase} visit={visit} /> : "—"}</TableCell>}
               <TableCell>
                 <button
                   className="icon-button"

@@ -31,6 +31,7 @@ import { recover, recoveryAvailable, updatePassword } from "./passwords.js";
 import { hasAI, verifyKey, keyFor, transcribe } from "./ai.js";
 import {
   createVisit,
+  downloadPDF,
   listVisits,
   overview,
   retryVisit,
@@ -48,7 +49,6 @@ import {
   sections,
 } from "./clinical.js";
 import { ask } from "./chat.js";
-import { streamPDF } from "./pdf.js";
 
 const app = express();
 const prod = process.env.NODE_ENV === "production";
@@ -599,10 +599,15 @@ org.post("/visits/:visitId/approve", async (req, res) =>
   ),
 );
 org.get("/visits/:visitId/pdf", async (req, res) => {
-  const record = await visit(req.org.id, visitId(req));
-  if (record.status !== "approved")
-    throw httpError(409, "Aprove a anamnese para exportar o PDF.");
-  streamPDF(res, record, await patient(req.org.id, record.patientId), req.org);
+  const id = visitId(req);
+  const data = await downloadPDF(req.org, req.user, id);
+  const disposition = req.query.view === "inline" ? "inline" : "attachment";
+  res.set({
+    "Content-Type": "application/pdf",
+    "Content-Length": String(data.length),
+    "Content-Disposition": `${disposition}; filename="anamnese-${id}.pdf"`,
+    "Cache-Control": "private, no-store",
+  }).end(data);
 });
 org.get("/visits/:visitId/audio", async (req, res) => {
   const id = visitId(req);

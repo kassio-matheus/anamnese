@@ -7,7 +7,6 @@ import {
   Check,
   ChevronRight,
   ClipboardList,
-  Download,
   FileAudio,
   FileText,
   Mic,
@@ -31,6 +30,7 @@ import {
   Loading,
   time,
   useLoad,
+  VisitPdfActions,
 } from "./shared";
 import { PatientForm } from "./patients";
 
@@ -544,13 +544,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
           </p>
         </div>
         {approved ? (
-          <a
-            className="button primary"
-            href={"/api" + base + "/visits/" + id + "/pdf"}
-          >
-            <Download size={16} />
-            Exportar PDF
-          </a>
+          <VisitPdfActions base={base} visit={record} />
         ) : (
           canEdit && (
             <div className="row-actions">

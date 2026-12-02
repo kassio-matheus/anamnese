@@ -12,6 +12,8 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  Download,
+  Eye,
   FileText,
   Search,
 } from "lucide-react";
@@ -149,6 +151,27 @@ export function ErrorBox({ error }) {
       {error}
     </div>
   ) : null;
+}
+export function VisitPdfActions({ base, visit }) {
+  const url = "/api" + base + "/visits/" + visit.id + "/pdf";
+  return (
+    <div className="row-actions pdf-actions">
+      <a
+        className="button"
+        href={url + "?view=inline"}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={"Visualizar PDF de " + visit.title + " em nova aba"}
+      >
+        <Eye size={16} aria-hidden="true" />
+        Visualizar PDF
+      </a>
+      <a className="button" href={url} aria-label={"Baixar PDF de " + visit.title}>
+        <Download size={16} aria-hidden="true" />
+        Baixar PDF
+      </a>
+    </div>
+  );
 }
 export function Loading() {
   return (

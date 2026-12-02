@@ -262,7 +262,7 @@ export function Patients({ call, go }) {
   );
 }
 
-export function Patient({ call, id, go, openChat }) {
+export function Patient({ call, id, go, openChat, base }) {
   const state = useLoad(() => call("/patients/" + id), [call, id]);
   const history = usePage(call, "/patients/" + id);
   const [edit, setEdit] = useState(false);
@@ -349,6 +349,7 @@ export function Patient({ call, id, go, openChat }) {
             visits={history.value?.visits?.items ?? []}
             go={go}
             showPatient={false}
+            pdfBase={base}
           />
         )}
         <PageControls

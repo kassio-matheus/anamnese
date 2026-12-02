@@ -13,6 +13,7 @@ import { draft, embed, hasAI, transcribe } from "./ai.js";
 import { patient, patientPage } from "./crm.js";
 import { detailedPatient } from "./patient-details.js";
 import { httpError } from "./security.js";
+import { renderPDF } from "./pdf.js";
 
 export const summaryColumns =
   'v.id,v.patient_id AS "patientId",v.title,v.created_at AS "createdAt",v.status,v.mode,v.duration,v.approved_at AS "approvedAt"';
@@ -84,11 +85,11 @@ export async function listVisits(
   };
 }
 
-export async function visit(orgId, id) {
+export async function visit(orgId, id, q = query) {
   const {
     rows: [record],
-  } = await query(
-    `SELECT ${summaryColumns},v.transcript,v.speakers,v.note,v.captured,v.intake,v.revision,
+  } = await q(
+    `SELECT ${summaryColumns},v.transcript,v.speakers,v.note,v.captured,v.intake,v.revision,v.patient_name AS "patientName",
     v.error,v.consent_at AS "consentAt",a.name AS reviewer,
     (v.mode='demo' OR EXISTS(SELECT 1 FROM geminios.audio file WHERE file.visit_id=v.id)) AS "hasAudio"
     FROM geminios.visits v LEFT JOIN geminios.accounts a ON a.id=v.approved_by WHERE v.org_id=$1 AND v.id=$2`,
@@ -96,6 +97,41 @@ export async function visit(orgId, id) {
   );
   if (!record) throw httpError(404, "Consulta não encontrada.");
   return record;
+}
+
+// The caller holds the visit row lock until the archive has been committed.
+async function archivePDF(q, org, id) {
+  const record = await visit(org.id, id, q);
+  const name = record.patientName || (await patient(org.id, record.patientId)).name;
+  const data = await renderPDF(record, name, org);
+  await q(
+    "INSERT INTO geminios.visit_pdfs (visit_id, data) VALUES ($1, $2)",
+    [id, data],
+  );
+  return data;
+}
+
+export function downloadPDF(org, user, id) {
+  return transaction(async (q) => {
+    const {
+      rows: [record],
+    } = await q(
+      "SELECT status FROM geminios.visits WHERE org_id=$1 AND id=$2 FOR UPDATE",
+      [org.id, id],
+    );
+    if (!record) throw httpError(404, "Consulta não encontrada.");
+    if (record.status !== "approved")
+      throw httpError(409, "Aprove a anamnese para exportar o PDF.");
+    const {
+      rows: [file],
+    } = await q("SELECT data FROM geminios.visit_pdfs WHERE visit_id=$1", [id]);
+    const data = file ? file.data : await archivePDF(q, org, id);
+    await q(
+      "INSERT INTO geminios.visit_pdf_accesses (visit_id, user_id) VALUES ($1, $2)",
+      [id, user.id],
+    );
+    return data;
+  });
 }
 
 export async function createVisit(org, user, input, file) {
@@ -231,6 +267,7 @@ export async function saveReview(
       ],
     );
     if (!rowCount) throw httpError(409, "O rascunho mudou. Reabra a consulta.");
+    if (approve) await archivePDF(q, org, id);
     if (approve && custom.length) {
       const values = Object.fromEntries(
         custom.map(({ id, text }) => [id, text]),
