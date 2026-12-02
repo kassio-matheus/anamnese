@@ -13,7 +13,7 @@ export const keyFor = (org) =>
   org.ai_key ? unseal(org.ai_key) : process.env.OPENAI_API_KEY;
 export const hasAI = (org) => Boolean(org.ai_key || process.env.OPENAI_API_KEY);
 
-async function openai(path, key, body, timeout = 90000) {
+async function openai(path, key, body, timeout = 90000, signal) {
   if (!key) throw httpError(409, "Configure a chave OpenAI em Configurações.");
   const isForm = body instanceof FormData;
   let response;
@@ -25,7 +25,9 @@ async function openai(path, key, body, timeout = 90000) {
         ...(isForm ? {} : { "Content-Type": "application/json" }),
       },
       body: isForm ? body : body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeout),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+        : AbortSignal.timeout(timeout),
     });
   } catch {
     throw httpError(503, "A OpenAI não respondeu a tempo. Tente novamente.");
@@ -111,7 +113,7 @@ async function structured(org, name, schema, instructions, input, max = 4500) {
   }
 }
 
-export async function transcribe(org, audio, mode) {
+function transcriptionForm(audio, filename) {
   const form = new FormData();
   const extensions = {
     "audio/webm": "webm",
@@ -125,8 +127,43 @@ export async function transcribe(org, audio, mode) {
   form.set(
     "file",
     new Blob([audio.data], { type: audio.mime }),
-    "consulta." + extensions[audio.mime],
+    filename + "." + extensions[audio.mime],
   );
+  return form;
+}
+
+export async function transcribeQuestion(org, audio, patientName, signal) {
+  const form = transcriptionForm(audio, "pergunta");
+  form.set("model", "gpt-transcribe");
+  form.set("response_format", "json");
+  form.append("languages[]", "pt");
+  form.set(
+    "prompt",
+    "Pergunta ditada em português do Brasil para o assistente de um prontuário. Transcreva somente o que for audível no idioma original. Preserve a pergunta, nomes, medicamentos, datas, números e negações. Use pontuação natural. Se não houver fala inteligível, não escreva nada.",
+  );
+  const keyword = patientName
+    ?.replace(/[<>\r\n]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (keyword) form.append("keywords[]", keyword);
+  const result = await openai(
+    "audio/transcriptions",
+    keyFor(org),
+    form,
+    35000,
+    signal,
+  );
+  const text = typeof result.text === "string" ? result.text.trim() : "";
+  if (!/\p{L}|\p{N}/u.test(text))
+    throw httpError(
+      422,
+      "Não consegui identificar uma fala. Ouça a gravação ou grave de novo.",
+    );
+  return text;
+}
+
+export async function transcribe(org, audio, mode) {
+  const form = transcriptionForm(audio, "consulta");
   if (mode === "diarized") {
     form.set(
       "model",

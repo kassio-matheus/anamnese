@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 @theme inline {
+  --font-sans: var(--app-font);
+  --font-mono: var(--app-font);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -21,6 +23,7 @@
   --color-destructive: #a92534;
 }
 :root {
+  --app-font: "Inter Variable", Inter, system-ui, sans-serif;
   --background: #f4f7f5;
   --foreground: #102921;
   --card: #fff;

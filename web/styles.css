@@ -1,5 +1,5 @@
 :root {
-  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+  font-family: var(--app-font);
   color: #242828;
   background: #fff;
   font-synthesis: none;
@@ -22,8 +22,12 @@ body {
 button,
 input,
 textarea,
-select {
-  font: inherit;
+select,
+code,
+kbd,
+pre,
+samp {
+  font-family: inherit;
 }
 button {
   cursor: pointer;
@@ -977,13 +981,6 @@ td:last-child {
 .chat-form textarea {
   resize: vertical;
 }
-.form-stack .checkbox {
-  display: flex;
-  gap: 7px;
-  align-items: flex-start;
-  font-weight: 540;
-  line-height: 1.45;
-}
 .form-stack .field {
   display: grid;
   gap: 6px;
@@ -1024,10 +1021,6 @@ td:last-child {
   color: #a3423a;
   font-size: 12px;
   font-weight: 560;
-}
-.checkbox input {
-  accent-color: #32795d;
-  margin: 2px 0 0;
 }
 .modal-backdrop {
   position: fixed;
@@ -1502,14 +1495,22 @@ fieldset:disabled {
 }
 .chat-form {
   border-top: 1px solid var(--line);
-  padding: 11px 13px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-composer {
   display: flex;
-  gap: 6px;
   align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .chat-form textarea {
   flex: 1;
   min-width: 0;
+  max-height: min(9rem, 25dvh);
+  overflow-y: auto;
   border: 1px solid #dfe8e1;
   border-radius: 7px;
   padding: 7px;
@@ -2341,4 +2342,182 @@ th svg {
 }
 .voice-save {
   padding: 10px 13px;
+}
+
+label.check-field {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 11px;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  color: var(--ink);
+  background: #f7faf8;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 540;
+  line-height: 1.4;
+}
+.check-field > input {
+  position: absolute;
+  opacity: 0;
+  width: 18px;
+  height: 18px;
+  inset: 10px auto auto 11px;
+  margin: 0;
+}
+.check-indicator {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #71877b;
+  border-radius: 4px;
+  background: #fff;
+  color: #fff;
+}
+.check-indicator svg {
+  visibility: hidden;
+}
+.check-field > input:checked + .check-indicator {
+  background: var(--green);
+  border-color: var(--green);
+}
+.check-field > input:checked + .check-indicator svg {
+  visibility: visible;
+}
+.check-field > input:focus-visible + .check-indicator {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+.check-field:has(input:disabled) {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+@media (forced-colors: active) {
+  .check-field > input {
+    opacity: 1;
+  }
+  .check-indicator {
+    visibility: hidden;
+  }
+  .check-indicator svg {
+    display: none;
+  }
+}
+
+.voice-panel {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid #cde2d5;
+  border-radius: 10px;
+  background: #f1f8f4;
+  color: #1b5542;
+  animation: voice-appear 180ms ease-out;
+}
+.voice-heading,
+.voice-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.voice-heading {
+  font-size: 12px;
+}
+.voice-heading .icon-button {
+  margin-left: auto;
+}
+.voice-symbol {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 7px;
+  background: #e0f0e7;
+}
+.voice-panel[data-phase="recording"] .voice-symbol {
+  background: #fce7e7;
+  color: #9b2533;
+  animation: voice-pulse 1.6s ease-out infinite;
+}
+.voice-timer {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.voice-meter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 20px;
+}
+.voice-meter > span {
+  height: 100%;
+  width: 4px;
+  border-radius: 4px;
+  background: #28765d;
+  transform: scaleY(var(--bar));
+  transition: transform 85ms linear;
+}
+.voice-panel[data-phase="processing"] .voice-meter > span {
+  animation: voice-wave 850ms var(--delay) ease-in-out infinite alternate;
+}
+.voice-controls {
+  flex-wrap: wrap;
+}
+.voice-controls audio {
+  min-width: 0;
+  width: min(285px, 100%);
+  height: 34px;
+}
+.voice-hint,
+.voice-error {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.voice-hint {
+  color: #4f675d;
+}
+.voice-error {
+  color: #8b2535;
+  overflow-wrap: anywhere;
+}
+@keyframes voice-appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes voice-pulse {
+  from {
+    box-shadow: 0 0 0 0 #bc344955;
+  }
+  to {
+    box-shadow: 0 0 0 7px #bc344900;
+  }
+}
+@keyframes voice-wave {
+  from {
+    transform: scaleY(0.2);
+  }
+  to {
+    transform: scaleY(var(--bar));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-panel,
+  .voice-panel[data-phase="recording"] .voice-symbol,
+  .voice-panel[data-phase="processing"] .voice-meter > span {
+    animation: none;
+  }
+  .voice-meter > span {
+    transition: none;
+  }
 }

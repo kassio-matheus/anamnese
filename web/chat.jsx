@@ -1,3 +1,5 @@
+import { useChatAudio } from "./chat-audio";
+import { VoicePanel } from "./voice-panel";
 import { deletionWarning } from "./delete-visit";
 import { Textarea } from "@/components/ui/textarea";
 import { PatientPicker } from "./pagination";
@@ -22,14 +24,8 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
     selection?.id ? selection : (initial?.patient ?? null),
   );
   const [box, setBox] = useState(centered);
-  const [voice, setVoice] = useState("idle");
-  const drag = useRef(null),
-    recording = useRef(null),
-    stream = useRef(null),
-    voiceTimer = useRef(null),
-    alive = useRef(true);
+  const drag = useRef(null);
   useEffect(() => {
-    alive.current = true;
     const fit = () => setBox((old) => positionBox(old, "move", 0, 0));
     const escape = (event) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
@@ -39,11 +35,8 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
     window.addEventListener("resize", fit);
     window.addEventListener("keydown", escape);
     return () => {
-      alive.current = false;
       window.removeEventListener("resize", fit);
       window.removeEventListener("keydown", escape);
-      clearTimeout(voiceTimer.current);
-      stream.current?.getTracks().forEach((track) => track.stop());
     };
   }, []);
   function begin(direction, event) {
@@ -78,95 +71,35 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
     event.preventDefault();
     setBox((old) => positionBox(old, event.shiftKey ? "se" : "move", ...point));
   }
-  async function recordVoice() {
-    setError("");
-    if (recording.current?.state === "recording") {
-      recording.current.stop();
-      return;
-    }
-    setVoice("starting");
-    try {
-      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-        throw new Error("O navegador não disponibilizou o microfone.");
-      const microphone = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-      });
-      if (!alive.current) {
-        microphone.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      stream.current = microphone;
-      const mimeType = ["audio/webm", "audio/mp4", "audio/ogg"].find((item) =>
-        MediaRecorder.isTypeSupported(item),
-      );
-      const recorder = new MediaRecorder(
-        microphone,
-        mimeType ? { mimeType } : {},
-      );
-      recording.current = recorder;
-      const chunks = [];
-      recorder.ondataavailable = ({ data }) => {
-        if (data.size) chunks.push(data);
-      };
-      recorder.onstop = async () => {
-        clearTimeout(voiceTimer.current);
-        microphone.getTracks().forEach((track) => track.stop());
-        if (!alive.current) return;
-        setVoice("processing");
-        try {
-          const mime = (
-            recorder.mimeType ||
-            chunks[0]?.type ||
-            "audio/webm"
-          ).split(";")[0];
-          const audio = new Blob(chunks, { type: mime });
-          if (!audio.size) throw new Error("Nenhum áudio foi gravado.");
-          const data = new FormData();
-          data.set("audio", audio, "pergunta." + mime.split("/")[1]);
-          const result = await call("/chat/audio", { method: "POST", data });
-          if (alive.current) setInput(result.text);
-        } catch (e) {
-          if (alive.current) setError(e.message);
-        } finally {
-          if (alive.current) setVoice("idle");
-        }
-      };
-      recorder.start();
-      setVoice("recording");
-      voiceTimer.current = setTimeout(() => {
-        if (recorder.state === "recording") recorder.stop();
-      }, 60000);
-    } catch (e) {
-      stream.current?.getTracks().forEach((track) => track.stop());
-      setError(
-        e.name === "NotAllowedError"
-          ? "Permita o acesso ao microfone para gravar sua pergunta."
-          : e.message,
-      );
-      setVoice("idle");
-    }
-  }
   const [messages, setMessages] = useState(() =>
     resume ? (initial?.messages ?? []) : [],
   );
   useEffect(() => {
     conversation.current = {
       patient,
-      messages: messages
-        .slice(-36)
-        .map((m) =>
-          m.action
-            ? {
-                ...m,
-                action: null,
-                answer: "A proposta foi encerrada ao fechar a conversa.",
-              }
-            : m,
-        ),
+      messages: messages.slice(-36).map((m) =>
+        m.action
+          ? {
+              ...m,
+              action: null,
+              answer: "A proposta foi encerrada ao fechar a conversa.",
+            }
+          : m,
+      ),
     };
   }, [messages, patient, conversation]);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
+  const voice = useChatAudio({
+    call,
+    patientId: patient?.id,
+    onText: (text) =>
+      setInput((old) => [old.trimEnd(), text].filter(Boolean).join(" ")),
+  });
+  const voiceBusy = ["starting", "recording", "processing"].includes(
+    voice.phase,
+  );
+  const tooLong = input.length > 1200;
   const [busy, setBusy] = useState(false);
   const panel = useRef(null),
     active = useRef(null);
@@ -175,6 +108,7 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
   }, [messages, busy]);
   useEffect(() => () => active.current?.abort(), []);
   function reset(id = patient) {
+    voice.discard();
     active.current?.abort();
     active.current = null;
     setBusy(false);
@@ -222,7 +156,13 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
   }
   async function submit(question) {
     const clean = question.trim();
-    if (!clean || active.current || actionLock.current || voice !== "idle")
+    if (
+      !clean ||
+      clean.length > 1200 ||
+      active.current ||
+      actionLock.current ||
+      voiceBusy
+    )
       return;
     const controller = new AbortController();
     active.current = controller;
@@ -254,6 +194,7 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
       { role: "user", text: clean },
     ]);
     setInput("");
+    voice.discard();
     setError("");
     setBusy(true);
     try {
@@ -490,41 +431,59 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
           submit(input);
         }}
       >
-        <Textarea
-          rows={2}
-          placeholder="Digite ou grave sua pergunta…"
-          value={input}
-          maxLength={1200}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              submit(input);
+        <VoicePanel voice={voice} />
+        {tooLong && (
+          <p className="voice-error" role="status">
+            A gravação gerou {input.length} caracteres. Revise a pergunta até o
+            limite de 1.200 para enviar.
+          </p>
+        )}
+        <div className="chat-composer">
+          <Textarea
+            rows={2}
+            placeholder="Digite ou grave sua pergunta…"
+            aria-label="Sua pergunta"
+            value={input}
+            maxLength={1200}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                submit(input);
+              }
+            }}
+          />
+          <Button
+            type="button"
+            aria-label={
+              voice.phase === "recording"
+                ? "Encerrar gravação"
+                : "Gravar pergunta"
             }
-          }}
-        />
-        <Button
-          type="button"
-          aria-label={
-            voice === "recording" ? "Encerrar gravação" : "Gravar pergunta"
-          }
-          title={
-            voice === "recording" ? "Encerrar gravação" : "Gravar pergunta"
-          }
-          disabled={voice === "starting" || voice === "processing"}
-          onClick={recordVoice}
-          icon={voice === "recording" ? Square : Mic}
-          className={voice === "recording" ? "voice-live" : ""}
-        />
-        {voice === "processing" && <small role="status">Transcrevendo…</small>}
-        <button
-          type="submit"
-          className="button primary"
-          disabled={!input.trim() || busy || voice !== "idle"}
-          aria-label="Enviar pergunta"
-        >
-          <ArrowUp size={17} />
-        </button>
+            title={
+              voice.phase === "recording"
+                ? "Encerrar gravação"
+                : "Gravar pergunta"
+            }
+            aria-pressed={voice.phase === "recording"}
+            disabled={voiceBusy && voice.phase !== "recording"}
+            onClick={voice.phase === "recording" ? voice.stop : voice.start}
+            icon={voice.phase === "recording" ? Square : Mic}
+            className={voice.phase === "recording" ? "voice-live" : ""}
+          />
+          <button
+            type="submit"
+            className="button primary"
+            disabled={!input.trim() || tooLong || busy || voiceBusy}
+            aria-label="Enviar pergunta"
+          >
+            <ArrowUp size={17} />
+          </button>
+        </div>
       </form>
     </aside>
   );

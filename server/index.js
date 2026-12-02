@@ -25,7 +25,7 @@ import {
 } from "./security.js";
 import { patientPage, patient } from "./crm.js";
 import { detailedPatient, fieldsFor, savePatient } from "./patient-details.js";
-import { hasAI, verifyKey, keyFor, transcribe } from "./ai.js";
+import { hasAI, verifyKey, keyFor, transcribeQuestion } from "./ai.js";
 import {
   createVisit,
   correctApprovedSpeakers,
@@ -47,6 +47,7 @@ import {
   sections,
   speakerOverridesInput,
 } from "./clinical.js";
+import { prepareChatAudio } from "./chat-audio.js";
 import { ask } from "./assistant.js";
 
 const app = express();
@@ -94,7 +95,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.4.2" });
+  res.json({ status: "ok", version: "0.4.3" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -457,21 +458,35 @@ org.get("/visits/:visitId/audio", async (req, res) => {
 org.post(
   "/chat/audio",
   throttle(60000, 12),
-  multer({ limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single("audio"),
+  multer({
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1, fieldSize: 100 },
+  }).single("audio"),
   async (req, res) => {
     if (!req.file) throw httpError(422, "Envie uma gravação.");
     const file = validateAudio(req.file);
-    const transcript = await transcribe(
-      req.org,
-      { mime: file.mime, data: file.buffer },
-      "economy",
-    );
-    res.json({
-      text: transcript
-        .map(({ text }) => text)
-        .join(" ")
-        .slice(0, 1200),
-    });
+    const audio = prepareChatAudio({ mime: file.mime, data: file.buffer });
+    const selected = z.object({ patientId: uuid.optional() }).parse(req.body);
+    const controller = new AbortController();
+    const disconnect = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    res.once("close", disconnect);
+    try {
+      const name = selected.patientId
+        ? (await patient(req.org.id, selected.patientId)).name
+        : undefined;
+      const text = await transcribeQuestion(
+        req.org,
+        audio,
+        name,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) res.json({ text });
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      res.off("close", disconnect);
+    }
   },
 );
 org.post("/chat", throttle(60000, 18), async (req, res) => {
@@ -509,8 +524,9 @@ app.use((error, req, res, next) => {
   }
   if (error instanceof multer.MulterError)
     return res.status(413).json({
-      error:
-        "O anexo excede o limite de 24 MB ou o formato do envio é inválido.",
+      error: req.path.endsWith("/chat/audio")
+        ? "A gravação excede 5 MB ou o envio não é válido. Grave uma pergunta mais curta."
+        : "O anexo excede o limite de 24 MB ou o formato do envio é inválido.",
     });
   if (error.status) {
     if (error.details)

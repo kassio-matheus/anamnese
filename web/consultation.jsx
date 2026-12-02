@@ -1,3 +1,4 @@
+import { CheckField } from "@/components/ui/checkbox";
 import { DeleteVisit } from "./delete-visit";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -252,18 +253,14 @@ export function NewVisit({ call, go, selected }) {
             Cadastrar paciente
           </Button>
         </div>
-        <label className="checkbox">
-          <Input
-            type="checkbox"
-            checked={consent}
-            disabled={Boolean(recording)}
-            onChange={(e) => setConsent(e.target.checked)}
-          />
-          <span>
-            Confirmo que o paciente autorizou a gravação e o processamento da
-            conversa.
-          </span>
-        </label>
+        <CheckField
+          checked={consent}
+          disabled={Boolean(recording)}
+          onChange={(e) => setConsent(e.target.checked)}
+        >
+          Confirmo que o paciente autorizou a gravação e o processamento da
+          conversa.
+        </CheckField>
         <div className="tabs capture-tabs">
           {[
             ["record", "Gravar", Mic],
@@ -806,20 +803,18 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                     </strong>
                     <p>{entry.text}</p>
                     {canEdit && (
-                      <label className="checkbox">
-                        <Input
-                          type="checkbox"
-                          checked={!skipCustom.includes(entry.id)}
-                          onChange={(e) =>
-                            setSkipCustom(
-                              e.target.checked
-                                ? skipCustom.filter((id) => id !== entry.id)
-                                : [...skipCustom, entry.id],
-                            )
-                          }
-                        />
+                      <CheckField
+                        checked={!skipCustom.includes(entry.id)}
+                        onChange={(e) =>
+                          setSkipCustom(
+                            e.target.checked
+                              ? skipCustom.filter((id) => id !== entry.id)
+                              : [...skipCustom, entry.id],
+                          )
+                        }
+                      >
                         Preencher no cadastro
-                      </label>
+                      </CheckField>
                     )}
                     <div className="evidence">
                       {entry.evidence.map((ref) => {
