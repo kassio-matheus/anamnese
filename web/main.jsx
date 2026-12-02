@@ -13,7 +13,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Button, ErrorBox, kinds, Loading, request } from "./shared";
+import { Button, ErrorBox, Loading, request } from "./shared";
 import { Dashboard, Visits } from "./dashboard";
 import { Patient, Patients } from "./patients";
 import { Consultation, NewVisit } from "./consultation";
@@ -40,7 +40,20 @@ function App() {
   const [dataVersion, setDataVersion] = useState(0);
   const reloadMe = useCallback(async () => {
     try {
-      const result = await request("/workspace", { method: "POST", data: {} });
+      const access =
+        new URLSearchParams(location.hash.slice(1)).get("acesso") || undefined;
+      const savedOrg = localStorage.getItem("geminios.org");
+      const preferredOrg = /^[a-f0-9-]{36}$/i.test(savedOrg ?? "")
+        ? savedOrg
+        : undefined;
+      const result = await request("/workspace", {
+        method: "POST",
+        data: { access, preferredOrg },
+      });
+      if (access)
+        history.replaceState(null, "", location.pathname + location.search);
+      if (!result.demo) localStorage.setItem("geminios.org", result.id);
+      setProblem("");
       setOrganization(result);
     } catch (err) {
       setProblem(err.message);
@@ -156,7 +169,9 @@ function App() {
             </span>
             <span>
               <strong>{organization.name}</strong>
-              <small>{kinds[organization.kind]}</small>
+              <small>
+                {organization.demo ? "Demonstração" : organization.userName}
+              </small>
             </span>
           </div>
         </div>
@@ -199,7 +214,7 @@ function App() {
           </div>
           <div>
             <span className="experiment">
-              <i /> Ambiente experimental
+              <i /> {organization.demo ? "Demonstração" : "Minha clínica"}
             </span>
             <Button onClick={() => setChat(chat ? null : {})} icon={Sparkles}>
               Assistente <kbd>⌘ K</kbd>

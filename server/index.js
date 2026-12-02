@@ -94,7 +94,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.4.1" });
+  res.json({ status: "ok", version: "0.4.2" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -105,8 +105,16 @@ app.get("/api/config", (req, res) =>
   }),
 );
 
+const workspaceInput = z.object({
+  access: z
+    .string()
+    .max(1500)
+    .regex(/^[A-Za-z0-9_.-]+$/)
+    .optional(),
+  preferredOrg: uuid.optional(),
+});
 app.post("/api/workspace", throttle(60000, 45), async (req, res) =>
-  res.json(await openWorkspace(req, res)),
+  res.json(await openWorkspace(req, res, workspaceInput.parse(req.body ?? {}))),
 );
 
 const org = express.Router({ mergeParams: true });
@@ -518,9 +526,12 @@ await initialize();
 const stop = startWorker();
 const cleanup = setInterval(
   () =>
-    query("DELETE FROM geminios.sessions WHERE expires_at <= now()").catch(
-      () => {},
-    ),
+    Promise.all([
+      query("DELETE FROM geminios.sessions WHERE expires_at <= now()"),
+      query(
+        "DELETE FROM geminios.redeemed_workspace_links WHERE expires_at <= now()",
+      ),
+    ]).catch(() => {}),
   60 * 60_000,
 );
 cleanup.unref();

@@ -42,33 +42,134 @@ const cookieOptions = {
   secure: process.env.NODE_ENV === "production",
   sameSite: "strict",
   path: "/",
-  maxAge: 365 * 86400000,
 };
 
-async function browserAccount(req) {
-  const value = req.headers.cookie?.match(
-    /(?:^|;\s*)geminesis_workspace=([A-Za-z0-9_-]{43})(?:;|$)/,
-  )?.[1];
+function sessionValue(req, name) {
+  const cookies = (req.headers.cookie ?? "").split(/;\s*/);
+  const value = cookies
+    .find((part) => part.startsWith(name + "="))
+    ?.slice(name.length + 1);
+  return /^[A-Za-z0-9_-]{43}$/.test(value ?? "") ? value : null;
+}
+
+async function sessionAccount(value) {
   if (!value) return null;
   const {
     rows: [user],
   } = await query(
-    "SELECT a.id,a.name FROM geminios.accounts a JOIN geminios.sessions s ON s.user_id=a.id WHERE s.token_hash=$1 AND s.expires_at>now() AND a.email LIKE '%@workspace.geminesis.invalid'",
+    `SELECT a.id,a.name, a.email LIKE '%@workspace.geminesis.invalid' AS demo
+     FROM geminios.accounts a JOIN geminios.sessions s ON s.user_id=a.id
+     WHERE s.token_hash=$1 AND s.expires_at>now()`,
     [hash(value)],
   );
   return user;
 }
 
-export async function openWorkspace(req, res) {
+async function browserAccount(req) {
+  const current = await sessionAccount(sessionValue(req, cookieName));
+  if (current && !current.demo) return current;
+  return (
+    (await sessionAccount(sessionValue(req, "geminios_session"))) ?? current
+  );
+}
+
+async function addSession(q, value, userId, days) {
+  await q(
+    "INSERT INTO geminios.sessions VALUES($1,$2,now()+$3*interval '1 day')",
+    [hash(value), userId, days],
+  );
+}
+
+function setBrowserCookie(res, value, days) {
+  res.cookie(cookieName, value, { ...cookieOptions, maxAge: days * 86400000 });
+}
+
+async function accountWorkspace(q, user, preferredOrg) {
+  const {
+    rows: [org],
+  } = await q(
+    `SELECT o.id,o.name,o.kind FROM geminios.organizations o JOIN geminios.memberships m ON m.org_id=o.id
+     WHERE m.user_id=$1 ORDER BY (o.id=$2::uuid) DESC NULLS LAST,o.created_at,o.id LIMIT 1`,
+    [user.id, preferredOrg ?? null],
+  );
+  return org ? { ...org, demo: user.demo, userName: user.name } : null;
+}
+
+const personalSessionDays = 90;
+const accessLifetime = 30 * 60 * 1000;
+export function issueWorkspaceAccess(email) {
+  return seal(
+    JSON.stringify({
+      use: "geminesis-browser-access",
+      id: randomUUID(),
+      email: email.trim().toLowerCase(),
+      expires: Date.now() + accessLifetime,
+    }),
+  );
+}
+
+async function redeemWorkspaceAccess(res, access, preferredOrg) {
+  const invalid = () =>
+    httpError(403, "Este link de acesso expirou ou já foi utilizado.");
+  let grant;
+  try {
+    grant = JSON.parse(unseal(access));
+  } catch {
+    throw invalid();
+  }
+  if (
+    grant.use !== "geminesis-browser-access" ||
+    !Number.isFinite(grant.expires) ||
+    grant.expires <= Date.now() ||
+    grant.expires > Date.now() + accessLifetime
+  )
+    throw invalid();
+  const value = token();
+  const org = await transaction(async (q) => {
+    const {
+      rows: [user],
+    } = await q(
+      "SELECT id,name,false AS demo FROM geminios.accounts WHERE email=$1 AND email NOT LIKE '%@workspace.geminesis.invalid'",
+      [grant.email],
+    );
+    if (!user) throw invalid();
+    const workspace = await accountWorkspace(q, user, preferredOrg);
+    if (!workspace) throw invalid();
+    const { rowCount } = await q(
+      "INSERT INTO geminios.redeemed_workspace_links VALUES($1,$2) ON CONFLICT DO NOTHING",
+      [grant.id, new Date(grant.expires)],
+    );
+    if (!rowCount) throw invalid();
+    await addSession(q, value, user.id, personalSessionDays);
+    return workspace;
+  });
+  setBrowserCookie(res, value, personalSessionDays);
+  return org;
+}
+
+export async function openWorkspace(req, res, { access, preferredOrg }) {
+  if (access) return redeemWorkspaceAccess(res, access, preferredOrg);
   const user = await browserAccount(req);
   if (user) {
-    const {
-      rows: [org],
-    } = await query(
-      "SELECT o.id,o.name,o.kind FROM geminios.organizations o JOIN geminios.memberships m ON m.org_id=o.id WHERE m.user_id=$1",
-      [user.id],
-    );
-    if (org) return org;
+    const org = await accountWorkspace(query, user, preferredOrg);
+    if (org) {
+      const legacy = sessionValue(req, "geminios_session");
+      if (!user.demo && legacy) {
+        const current = await sessionAccount(sessionValue(req, cookieName));
+        if (!current || current.id !== user.id) {
+          const value = token();
+          await addSession(query, value, user.id, personalSessionDays);
+          setBrowserCookie(res, value, personalSessionDays);
+        }
+        res.clearCookie("geminios_session", {
+          httpOnly: true,
+          secure: cookieOptions.secure,
+          sameSite: "strict",
+          path: "/",
+        });
+      }
+      return org;
+    }
   }
   const id = randomUUID();
   const value = token();
@@ -81,14 +182,11 @@ export async function openWorkspace(req, res) {
       "",
     ]);
     const orgId = await addOrg(q, id, profile);
-    await q(
-      "INSERT INTO geminios.sessions VALUES($1,$2,now()+interval '365 days')",
-      [hash(value), id],
-    );
+    await addSession(q, value, id, 365);
     return orgId;
   });
-  res.cookie(cookieName, value, cookieOptions);
-  return { id: orgId, ...profile };
+  setBrowserCookie(res, value, 365);
+  return { id: orgId, ...profile, demo: true };
 }
 
 export async function account(req, res, next) {

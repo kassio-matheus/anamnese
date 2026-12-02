@@ -4,7 +4,7 @@ MVP do Hack IA++ para gravar consultas, revisar um rascunho de anamnese com aces
 
 ## Uso
 
-1. Abra o Geminesis para entrar diretamente na Clínica Geminesis experimental. Cada navegador mantém um espaço próprio. Use dados fictícios para os testes.
+1. Abra o Geminesis para entrar diretamente na Clínica Geminesis experimental. Um navegador vinculado abre a clínica existente do usuário. Navegadores sem vínculo abrem uma demonstração separada com espaço próprio. Use dados fictícios na demonstração.
 2. Use **Abrir demonstração** na Visão geral para abrir um caso fictício com três vozes, sem precisar de uma chave de API.
 3. Em **Configurações → OpenAI**, você pode cadastrar, trocar ou remover a chave daquele espaço e escolher o modelo de texto.
 4. Em **Nova consulta**, selecione ou cadastre o paciente, confirme a autorização e grave a consulta, envie um áudio ou cole uma transcrição. A fila continua mesmo se a aba for fechada.
