@@ -1,23 +1,20 @@
 import PDFDocument from "pdfkit";
+import { buffer } from "node:stream/consumers";
 import { sections } from "./clinical.js";
 
-export function streamPDF(res, record, patient, org) {
+export function renderPDF(record, patientName, org) {
   const pdf = new PDFDocument({
     size: "A4",
     margin: 58,
     info: { Title: "Anamnese aprovada", Author: org.name },
   });
-  res.set({
-    "Content-Type": "application/pdf",
-    "Content-Disposition":
-      'attachment; filename="anamnese-' + record.id + '.pdf"',
-  });
-  pdf.pipe(res);
   const fmt = (d) =>
     new Intl.DateTimeFormat("pt-BR", {
       dateStyle: "full",
       timeZone: "America/Maceio",
     }).format(new Date(d));
+  if (record.mode === "demo")
+    pdf.font("Helvetica-Bold").text("DEMONSTRAÇÃO · CASO FICTÍCIO");
   pdf
     .fillColor("#31664f")
     .font("Helvetica-Bold")
@@ -28,7 +25,7 @@ export function streamPDF(res, record, patient, org) {
     .moveDown(0.6)
     .font("Helvetica")
     .fontSize(11)
-    .text("Paciente: " + patient.name);
+    .text("Paciente: " + patientName);
   pdf.text("Consulta: " + fmt(record.createdAt));
   pdf.text("Revisão: " + record.reviewer + " · " + fmt(record.approvedAt));
   pdf.moveDown(1.3);
@@ -68,4 +65,5 @@ export function streamPDF(res, record, patient, org) {
     pdf.moveDown(1.2);
   }
   pdf.end();
+  return buffer(pdf);
 }

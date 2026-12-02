@@ -57,6 +57,16 @@ export const initialize = () =>
       revision int NOT NULL DEFAULT 0, approved_at timestamptz, approved_by uuid REFERENCES geminios.accounts
     );
     CREATE INDEX IF NOT EXISTS visits_org_date ON geminios.visits (org_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS geminios.visit_pdfs (
+      visit_id uuid PRIMARY KEY REFERENCES geminios.visits(id) ON DELETE CASCADE,
+      data bytea NOT NULL CHECK (octet_length(data) > 0),
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS geminios.visit_pdf_accesses (
+      visit_id uuid NOT NULL REFERENCES geminios.visit_pdfs(visit_id) ON DELETE CASCADE,
+      user_id uuid NOT NULL REFERENCES geminios.accounts(id),
+      accessed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    );
     CREATE TABLE IF NOT EXISTS geminios.audio (
       visit_id uuid PRIMARY KEY REFERENCES geminios.visits ON DELETE CASCADE, mime text NOT NULL, data bytea NOT NULL
     );
