@@ -2521,3 +2521,35 @@ label.check-field {
     transition: none;
   }
 }
+
+.transcript-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.transcript-scope [aria-pressed="true"] {
+  color: var(--green);
+}
+.transcript > p {
+  padding: 10px 8px;
+}
+.detail-group > .muted {
+  margin-top: 7px;
+}
+.voice-sample {
+  min-width: 0;
+}
+.voice-sample-file {
+  margin-top: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.voice-sample-file small {
+  overflow-wrap: anywhere;
+}

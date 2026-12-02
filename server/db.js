@@ -69,6 +69,12 @@ export const initialize = () =>
     CREATE TABLE IF NOT EXISTS geminios.audio (
       visit_id uuid PRIMARY KEY REFERENCES geminios.visits ON DELETE CASCADE, mime text NOT NULL, data bytea NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS geminios.visit_voice_samples (
+      visit_id uuid REFERENCES geminios.visits ON DELETE CASCADE,
+      role text NOT NULL CHECK (role IN ('profissional','paciente')),
+      mime text NOT NULL, data bytea NOT NULL,
+      PRIMARY KEY(visit_id,role)
+    );
     CREATE TABLE IF NOT EXISTS geminios.sources (
       visit_id uuid REFERENCES geminios.visits ON DELETE CASCADE, source_id text NOT NULL, kind text NOT NULL,
       body text NOT NULL, starts_at numeric, embedding real[], PRIMARY KEY (visit_id, source_id)
@@ -76,6 +82,7 @@ export const initialize = () =>
     CREATE EXTENSION IF NOT EXISTS pg_trgm;
     ALTER TABLE geminios.organizations ADD COLUMN IF NOT EXISTS details jsonb NOT NULL DEFAULT '{}';
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS speaker_overrides jsonb NOT NULL DEFAULT '{}';
+    ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS excluded_segments jsonb NOT NULL DEFAULT '[]';
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS intake jsonb NOT NULL DEFAULT '[]';
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS patient_name text;
     CREATE TABLE IF NOT EXISTS geminios.patient_details (

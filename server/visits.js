@@ -7,6 +7,7 @@ import {
   emptyCaptured,
   manualSegments,
   sourcesFor,
+  clinicalSegments,
   transcriptSources,
   intakeQuestions,
 } from "./clinical.js";
@@ -90,7 +91,7 @@ export async function visit(orgId, id, q = query) {
   const {
     rows: [record],
   } = await q(
-    `SELECT ${summaryColumns},v.transcript,v.speakers,v.speaker_overrides AS "speakerOverrides",v.note,v.captured,v.intake,v.revision,v.patient_name AS "patientName",
+    `SELECT ${summaryColumns},v.transcript,v.speakers,v.speaker_overrides AS "speakerOverrides",v.excluded_segments AS "excludedSegments",v.note,v.captured,v.intake,v.revision,v.patient_name AS "patientName",
     v.error,v.consent_at AS "consentAt",a.name AS reviewer,
     (v.mode='demo' OR EXISTS(SELECT 1 FROM geminios.audio file WHERE file.visit_id=v.id)) AS "hasAudio"
     FROM geminios.visits v LEFT JOIN geminios.accounts a ON a.id=v.approved_by WHERE v.org_id=$1 AND v.id=$2`,
@@ -136,7 +137,7 @@ export function downloadPDF(org, user, id) {
   });
 }
 
-export async function createVisit(org, user, input, file) {
+export async function createVisit(org, user, input, file, references = []) {
   const person = await patient(org.id, input.patientId);
   if (input.mode !== "demo" && !hasAI(org))
     throw httpError(
@@ -194,6 +195,11 @@ export async function createVisit(org, user, input, file) {
         file.mime,
         file.buffer,
       ]);
+    for (const { role, mime, buffer } of references)
+      await q(
+        "INSERT INTO geminios.visit_voice_samples(visit_id,role,mime,data) VALUES($1,$2,$3,$4)",
+        [id, role, mime, buffer],
+      );
   });
   return visit(org.id, id);
 }
@@ -225,7 +231,7 @@ export async function correctApprovedSpeakers(
     throw httpError(409, "A consulta mudou. Reabra a página para continuar.");
   validateSpeakers(record.transcript, speakers, speakerOverrides);
   const corrected = transcriptSources(
-    record.transcript,
+    clinicalSegments(record.transcript, record.excludedSegments),
     speakers,
     speakerOverrides,
   );
@@ -257,7 +263,15 @@ export async function saveReview(
   org,
   id,
   user,
-  { note, speakers, revision, intake, skipCustom, speakerOverrides },
+  {
+    note,
+    speakers,
+    revision,
+    intake,
+    skipCustom,
+    speakerOverrides,
+    excludedSegments,
+  },
   approve,
 ) {
   const record = await visit(org.id, id);
@@ -265,7 +279,13 @@ export async function saveReview(
     throw httpError(409, "O rascunho mudou. Reabra a consulta para continuar.");
   if (approve && !Object.values(note).some((section) => section.text))
     throw httpError(422, "Preencha ao menos uma seção para aprovar.");
-  const ids = new Set(record.transcript.map((part) => part.id));
+  const excluded = [...new Set(excludedSegments ?? record.excludedSegments)];
+  const allIds = new Set(record.transcript.map((part) => part.id));
+  if (excluded.some((id) => !allIds.has(id)))
+    throw httpError(422, "O recorte contém trechos inválidos.");
+  const ids = new Set(
+    clinicalSegments(record.transcript, excluded).map((part) => part.id),
+  );
   const overrides = speakerOverrides ?? record.speakerOverrides;
   validateSpeakers(record.transcript, speakers, overrides);
   if (
@@ -291,7 +311,7 @@ export async function saveReview(
     throw httpError(422, "Campo personalizado inválido.");
   const custom = captured.filter((item) => !skip.includes(item.id));
   const sources = approve
-    ? sourcesFor(note, record.transcript, speakers, overrides)
+    ? sourcesFor(note, record.transcript, speakers, overrides, excluded)
     : [];
   if (approve) {
     for (const entry of answers.filter((item) => item.text)) {
@@ -310,7 +330,7 @@ export async function saveReview(
   }
   await transaction(async (q) => {
     const { rowCount } = await q(
-      `UPDATE geminios.visits SET note=$3,speakers=$4,speaker_overrides=$10,intake=$8,captured=CASE WHEN captured IS NULL THEN NULL ELSE captured || jsonb_build_object('skippedCustom',$9::jsonb) END,revision=revision+1,
+      `UPDATE geminios.visits SET note=$3,speakers=$4,speaker_overrides=$10,excluded_segments=$11,intake=$8,captured=CASE WHEN captured IS NULL THEN NULL ELSE captured || jsonb_build_object('skippedCustom',$9::jsonb) END,revision=revision+1,
       status=CASE WHEN $7 THEN 'approved' ELSE status END, approved_at=CASE WHEN $7 THEN now() ELSE NULL END,
       approved_by=CASE WHEN $7 THEN $6::uuid ELSE NULL END WHERE org_id=$1 AND id=$2 AND status='draft' AND revision=$5`,
       [
@@ -324,6 +344,7 @@ export async function saveReview(
         JSON.stringify(answers),
         JSON.stringify(skip),
         overrides,
+        JSON.stringify(excluded),
       ],
     );
     if (!rowCount) throw httpError(409, "O rascunho mudou. Reabra a consulta.");
@@ -373,22 +394,28 @@ async function indexVisit(org, id, sources) {
   }
 }
 
-export async function retryVisit(org, id) {
+export async function retryVisit(org, id, withoutVoiceSamples = false) {
   if (!hasAI(org))
     throw httpError(
       409,
       "Configure uma chave OpenAI para processar consultas.",
     );
-  const { rowCount } = await query(
-    `UPDATE geminios.visits SET status='queued',error=NULL,lease=NULL,attempts=0
-    WHERE id=$1 AND org_id=$2 AND status='failed'`,
-    [id, org.id],
-  );
-  if (!rowCount)
-    throw httpError(
-      409,
-      "Apenas falhas de processamento podem ser reenviadas.",
+  await transaction(async (q) => {
+    const { rowCount } = await q(
+      `UPDATE geminios.visits SET status='queued',error=NULL,lease=NULL,attempts=0
+       WHERE id=$1 AND org_id=$2 AND status='failed'`,
+      [id, org.id],
     );
+    if (!rowCount)
+      throw httpError(
+        409,
+        "Apenas falhas de processamento podem ser reenviadas.",
+      );
+    if (withoutVoiceSamples)
+      await q("DELETE FROM geminios.visit_voice_samples WHERE visit_id=$1", [
+        id,
+      ]);
+  });
   return visit(org.id, id);
 }
 
@@ -426,22 +453,47 @@ async function work() {
       );
       if (!file)
         throw httpError(422, "O áudio da consulta não está disponível.");
-      transcript = await transcribe(org, file, job.mode);
-      await query(
-        "UPDATE geminios.visits SET transcript=$3 WHERE id=$1 AND lease=$2",
-        [job.id, lease, JSON.stringify(transcript)],
+      const { rows: references } = await query(
+        "SELECT role,mime,data FROM geminios.visit_voice_samples WHERE visit_id=$1 ORDER BY role",
+        [job.id],
       );
+      transcript = await transcribe(org, file, job.mode, references);
+      const saved = await transaction(async (q) => {
+        const { rowCount } = await q(
+          "UPDATE geminios.visits SET transcript=$3 WHERE id=$1 AND lease=$2",
+          [job.id, lease, JSON.stringify(transcript)],
+        );
+        if (rowCount)
+          await q(
+            "DELETE FROM geminios.visit_voice_samples WHERE visit_id=$1",
+            [job.id],
+          );
+        return rowCount;
+      });
+      if (!saved) return;
     }
     const person = await detailedPatient(org.id, job.patient_id);
-    const { note, captured, speakers, intake } = await draft(
-      org,
-      transcript,
-      person.fields,
-    );
+    const {
+      note,
+      captured,
+      speakers,
+      intake,
+      speakerOverrides,
+      excludedSegments,
+    } = await draft(org, transcript, person.fields);
     await query(
-      `UPDATE geminios.visits SET status='draft',note=$3,captured=$4,speakers=$5,intake=$6,lease=NULL,lease_until=NULL
+      `UPDATE geminios.visits SET status='draft',note=$3,captured=$4,speakers=$5,intake=$6,speaker_overrides=$7,excluded_segments=$8,lease=NULL,lease_until=NULL
       WHERE id=$1 AND lease=$2`,
-      [job.id, lease, note, captured, speakers, JSON.stringify(intake)],
+      [
+        job.id,
+        lease,
+        note,
+        captured,
+        speakers,
+        JSON.stringify(intake),
+        speakerOverrides,
+        JSON.stringify(excludedSegments),
+      ],
     );
   } catch (error) {
     await query(

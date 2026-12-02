@@ -125,6 +125,16 @@ export const speakerOverridesInput = z.record(
   ]),
 );
 
+export const voiceReferenceRoles = {
+  profissional: "Profissional",
+  paciente: "Paciente",
+};
+
+export function clinicalSegments(segments, excluded = []) {
+  const omitted = new Set(excluded);
+  return segments.filter((part) => !omitted.has(part.id));
+}
+
 export function transcriptSources(segments, speakers, overrides = {}) {
   return segments.map((part) => {
     const correction = overrides[part.id];
@@ -138,7 +148,7 @@ export function transcriptSources(segments, speakers, overrides = {}) {
   });
 }
 
-export function sourcesFor(note, segments, speakers, overrides) {
+export function sourcesFor(note, segments, speakers, overrides, excluded) {
   const reports = sections.flatMap(([id, label]) => {
     const entry = note[id];
     if (!entry.text) return [];
@@ -154,7 +164,14 @@ export function sourcesFor(note, segments, speakers, overrides) {
       },
     ];
   });
-  return [...reports, ...transcriptSources(segments, speakers, overrides)];
+  return [
+    ...reports,
+    ...transcriptSources(
+      clinicalSegments(segments, excluded),
+      speakers,
+      overrides,
+    ),
+  ];
 }
 
 export const intakeQuestions = [

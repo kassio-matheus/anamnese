@@ -52,6 +52,8 @@ export function NewVisit({ call, go, selected }) {
   const patient = person?.id;
   const [title, setTitle] = useState("Consulta de anamnese");
   const [mode, setMode] = useState("diarized");
+  const [samples, setSamples] = useState({});
+  const voiceSampleInputs = useRef({});
   const [capture, setCapture] = useState("record");
   const [consent, setConsent] = useState(false);
   const [recording, setRecording] = useState("");
@@ -102,7 +104,12 @@ export function NewVisit({ call, go, selected }) {
           "Este navegador não oferece gravação. Use o envio de arquivo.",
         );
       const input = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true },
+        audio: {
+          channelCount: { ideal: 1 },
+          echoCancellation: { ideal: false },
+          noiseSuppression: { ideal: false },
+          autoGainControl: { ideal: true },
+        },
       });
       if (!running.current) {
         input.getTracks().forEach((t) => t.stop());
@@ -112,7 +119,7 @@ export function NewVisit({ call, go, selected }) {
       const mimeType = browserMime();
       const media = new MediaRecorder(input, {
         ...(mimeType ? { mimeType } : {}),
-        audioBitsPerSecond: 32000,
+        audioBitsPerSecond: 48000,
       });
       recorder.current = media;
       const chunks = [];
@@ -194,7 +201,13 @@ export function NewVisit({ call, go, selected }) {
         duration: capture === "record" ? elapsed : 0,
       }).forEach(([name, value]) => data.set(name, String(value)));
       if (capture === "manual") data.set("transcript", transcript);
-      else if (audio) data.set("audio", audio);
+      else if (audio) {
+        data.set("audio", audio);
+        if (mode === "diarized")
+          for (const [field, file] of Object.entries(samples)) {
+            if (file) data.set(field, file);
+          }
+      }
       const result = await call("/visits", { method: "POST", data });
       go("/consultas/" + result.id);
     } catch (err) {
@@ -387,6 +400,71 @@ export function NewVisit({ call, go, selected }) {
             </select>
           </label>
         )}
+        {capture !== "manual" && mode === "diarized" && (
+          <details className="detail-group">
+            <summary>Amostras de voz opcionais</summary>
+            <p className="muted">
+              Com autorização dos participantes, envie um trecho de 2 a 10
+              segundos por voz, gravado sem sobreposição. Cada arquivo pode ter
+              até 2 MB.
+            </p>
+            <div className="form-grid">
+              {[
+                ["clinicianVoice", "Amostra do profissional"],
+                ["patientVoice", "Amostra do paciente"],
+              ].map(([name, label]) => (
+                <div className="voice-sample" key={name}>
+                  <label>
+                    {label}
+                    <Input
+                      ref={(element) => {
+                        voiceSampleInputs.current[name] = element;
+                      }}
+                      type="file"
+                      accept="audio/*,.m4a,.webm,.wav"
+                      disabled={!consent || Boolean(recording)}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file?.size > 2 * 1024 * 1024) {
+                          event.target.value = "";
+                          setSamples((previous) => ({
+                            ...previous,
+                            [name]: null,
+                          }));
+                          setError("Cada amostra de voz deve ter até 2 MB.");
+                        } else {
+                          setSamples((previous) => ({
+                            ...previous,
+                            [name]: file,
+                          }));
+                          setError("");
+                        }
+                      }}
+                    />
+                  </label>
+                  {samples[name] && (
+                    <div className="voice-sample-file">
+                      <small>{samples[name].name}</small>
+                      <button
+                        className="link"
+                        type="button"
+                        onClick={() => {
+                          voiceSampleInputs.current[name].value = "";
+                          setSamples((previous) => ({
+                            ...previous,
+                            [name]: null,
+                          }));
+                        }}
+                      >
+                        Remover amostra
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         <div className="modal-actions">
           <Button type="button" onClick={() => go("/consultas")}>
             Cancelar
@@ -427,6 +505,8 @@ export function Consultation({ id, call, base, go, config, startAt }) {
   const [note, setNote] = useState(null),
     [speakers, setSpeakers] = useState({});
   const [speakerOverrides, setSpeakerOverrides] = useState({});
+  const [excludedSegments, setExcludedSegments] = useState([]);
+  const [showFullTranscript, setShowFullTranscript] = useState(false);
   const [intake, setIntake] = useState([]);
   const [skipCustom, setSkipCustom] = useState([]);
   const [section, setSection] = useState(config.sections[0][0]);
@@ -457,6 +537,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
       setSkipCustom(record.captured?.skippedCustom ?? []);
       setSpeakers(record.speakers);
       setSpeakerOverrides(record.speakerOverrides ?? {});
+      setExcludedSegments(record.excludedSegments ?? []);
     }
   }, [record]);
   useEffect(() => {
@@ -475,7 +556,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
       sourceInput.current = null;
     }
   }
-  async function save(action) {
+  async function save(action, withoutVoiceSamples = false) {
     setStatus({ error: "", pending: true, action });
     try {
       const path = "/visits/" + id + "/" + action;
@@ -483,12 +564,14 @@ export function Consultation({ id, call, base, go, config, startAt }) {
         method: ["review", "speakers"].includes(action) ? "PATCH" : "POST",
         data:
           action === "retry"
-            ? {}
+            ? { withoutVoiceSamples }
             : {
                 speakers,
                 speakerOverrides,
                 revision: record.revision,
-                ...(action === "speakers" ? {} : { note, intake, skipCustom }),
+                ...(action === "speakers"
+                  ? {}
+                  : { note, intake, skipCustom, excludedSegments }),
               },
       });
       state.replace(result);
@@ -523,6 +606,9 @@ export function Consultation({ id, call, base, go, config, startAt }) {
     JSON.stringify(record.speakers) !== JSON.stringify(speakers) ||
     JSON.stringify(record.speakerOverrides ?? {}) !==
       JSON.stringify(speakerOverrides);
+  const excluded = new Set(excludedSegments);
+  const scopeChanged =
+    excludedSegments.length !== (record.excludedSegments?.length ?? 0);
   function changeSpeaker(part, value) {
     const next = { ...speakerOverrides };
     if (!value) delete next[part.id];
@@ -628,6 +714,14 @@ export function Consultation({ id, call, base, go, config, startAt }) {
             >
               Tentar novamente
             </Button>
+            {record.error?.includes("amostras de voz") && (
+              <Button
+                disabled={status.pending}
+                onClick={() => save("retry", true)}
+              >
+                Tentar sem amostras
+              </Button>
+            )}
           </Empty>
         </section>
       )}
@@ -847,7 +941,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
               <div className="panel-heading">
                 <div>
                   <h2>Transcrição</h2>
-                  <p>Escute o trecho e escolha quem falou.</p>
+                  <p>Confira as falas da anamnese e ajuste quem falou.</p>
                 </div>
                 <AudioLines size={20} />
               </div>
@@ -861,6 +955,38 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                     onLoadedMetadata={seekOnLoad}
                     src={"/api" + base + "/visits/" + id + "/audio"}
                   />
+                </div>
+              )}
+              {(record.excludedSegments?.length > 0 || showFullTranscript) && (
+                <div className="transcript-scope">
+                  <div
+                    className="tabs"
+                    aria-label="Visualização da transcrição"
+                  >
+                    <button
+                      type="button"
+                      className={!showFullTranscript ? "selected" : ""}
+                      aria-pressed={!showFullTranscript}
+                      onClick={() => setShowFullTranscript(false)}
+                    >
+                      Recorte clínico
+                    </button>
+                    <button
+                      type="button"
+                      className={showFullTranscript ? "selected" : ""}
+                      aria-pressed={showFullTranscript}
+                      onClick={() => setShowFullTranscript(true)}
+                    >
+                      Transcrição completa
+                    </button>
+                  </div>
+                  {!!excluded.size && (
+                    <small>
+                      {excluded.size}{" "}
+                      {excluded.size === 1 ? "fala fora" : "falas fora"} do
+                      recorte
+                    </small>
+                  )}
                 </div>
               )}
               <details className="voice-defaults">
@@ -889,9 +1015,11 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                   ))}
                 </div>
               </details>
-              {(voicesChanged || status.action === "speakers") && (
+              {(voicesChanged ||
+                scopeChanged ||
+                status.action === "speakers") && (
                 <div className="voice-save">
-                  {voicesChanged ? (
+                  {voicesChanged || scopeChanged ? (
                     <Button
                       variant="primary"
                       icon={Save}
@@ -908,7 +1036,16 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                 </div>
               )}
               <div className="transcript">
+                {!showFullTranscript &&
+                  excluded.size === record.transcript.length && (
+                    <p>
+                      Nenhuma fala ficou no recorte clínico. Confira a
+                      transcrição completa.
+                    </p>
+                  )}
                 {record.transcript.map((part, index) => {
+                  const omitted = excluded.has(part.id);
+                  if (omitted && !showFullTranscript) return null;
                   const assignment = speakerOverrides[part.id];
                   const current = assignment?.voice
                     ? "voice:" + assignment.voice
@@ -955,7 +1092,9 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                           <strong>{voiceDescription(part.speaker)}</strong>
                         )}
                         {current && (
-                          <small className="voice-edited">Corrigida</small>
+                          <small className="voice-edited">
+                            Atribuição da fala
+                          </small>
                         )}
                         {record.hasAudio && part.start != null && (
                           <button
@@ -970,8 +1109,24 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                           </button>
                         )}
                       </div>
+                      {omitted && (
+                        <small className="muted">Fora do recorte clínico</small>
+                      )}
                       <p>{part.text}</p>
-                      {canEdit && (
+                      {canEdit && omitted && (
+                        <button
+                          type="button"
+                          className="link evidence-action"
+                          onClick={() =>
+                            setExcludedSegments((previous) =>
+                              previous.filter((id) => id !== part.id),
+                            )
+                          }
+                        >
+                          Restaurar no recorte
+                        </button>
+                      )}
+                      {canEdit && !omitted && (
                         <button
                           onClick={() => toggleEvidence(part.id)}
                           className="link evidence-action"

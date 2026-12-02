@@ -95,7 +95,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.4.3" });
+  res.json({ status: "ok", version: "0.4.4" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -267,10 +267,10 @@ function validateAudio(file) {
 const upload = multer({
   limits: {
     fileSize: 24 * 1024 * 1024,
-    files: 1,
+    files: 3,
     fields: 6,
     fieldSize: 140000,
-    parts: 8,
+    parts: 10,
   },
 });
 const visitInput = z.object({
@@ -293,16 +293,33 @@ org.get("/visits", async (req, res) => {
   if (filters.patientId) await patient(req.org.id, filters.patientId);
   res.json(await listVisits(req.org.id, filters));
 });
-org.post("/visits", writeThrottle, upload.single("audio"), async (req, res) => {
+const voiceFields = {
+  clinicianVoice: "profissional",
+  patientVoice: "paciente",
+};
+const uploadVisit = upload.fields(
+  ["audio", ...Object.keys(voiceFields)].map((name) => ({ name, maxCount: 1 })),
+);
+org.post("/visits", writeThrottle, uploadVisit, async (req, res) => {
   const data = visitInput.parse(req.body);
+  const file = req.files?.audio?.[0];
   const usesAudio = ["diarized", "economy"].includes(data.mode);
-  if (usesAudio && !req.file)
+  if (usesAudio && !file)
     throw httpError(422, "Grave a consulta ou selecione um arquivo de áudio.");
-  if (!usesAudio && req.file)
+  if (!usesAudio && file)
     throw httpError(
       422,
       "Selecione a transcrição por áudio para anexar um arquivo.",
     );
+  const references = Object.entries(voiceFields).flatMap(([field, role]) => {
+    const sample = req.files?.[field]?.[0];
+    if (!sample) return [];
+    if (data.mode !== "diarized")
+      throw httpError(422, "Amostras de voz exigem a identificação de vozes.");
+    if (sample.size > 2 * 1024 * 1024)
+      throw httpError(413, "Cada amostra de voz deve ter até 2 MB.");
+    return [{ role, ...validateAudio(sample) }];
+  });
   res
     .status(201)
     .json(
@@ -310,7 +327,8 @@ org.post("/visits", writeThrottle, upload.single("audio"), async (req, res) => {
         req.org,
         req.user,
         data,
-        req.file && validateAudio(req.file),
+        file && validateAudio(file),
+        references,
       ),
     );
 });
@@ -357,7 +375,15 @@ org.delete("/visits/:visitId", writeThrottle, async (req, res) => {
   res.json({ ok: true });
 });
 org.post("/visits/:visitId/retry", writeThrottle, async (req, res) =>
-  res.json(await retryVisit(req.org, visitId(req))),
+  res.json(
+    await retryVisit(
+      req.org,
+      visitId(req),
+      z
+        .object({ withoutVoiceSamples: z.boolean().optional() })
+        .parse(req.body ?? {}).withoutVoiceSamples,
+    ),
+  ),
 );
 const speakerInput = z.object({
   speakers: z.record(z.string().max(100), z.enum(roles)),
@@ -366,6 +392,10 @@ const speakerInput = z.object({
 });
 const reviewInput = speakerInput.extend({
   speakerOverrides: speakerOverridesInput.optional(),
+  excludedSegments: z
+    .array(z.number().int().nonnegative())
+    .max(12000)
+    .optional(),
   note: noteSchema,
   intake: z.array(intakeEntry).max(20).optional(),
   skipCustom: z.array(uuid).max(50).optional(),

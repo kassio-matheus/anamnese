@@ -1,4 +1,9 @@
-import { sections, intakeQuestions, transcriptSources } from "./clinical.js";
+import {
+  sections,
+  intakeQuestions,
+  transcriptSources,
+  clinicalSegments,
+} from "./clinical.js";
 import { httpError } from "./security.js";
 import { query } from "./db.js";
 import { patientPage } from "./crm.js";
@@ -184,14 +189,16 @@ export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
           entry.text,
         starts_at: transcript.find((s) => s.id === entry.evidence?.[0])?.start,
       })),
-    ...transcriptSources(transcript, row.speakers, row.speakerOverrides).map(
-      (source) => ({
-        ...base,
-        kind: label + " · Transcrição",
-        starts_at: source.start,
-        body: source.body,
-      }),
-    ),
+    ...transcriptSources(
+      clinicalSegments(transcript, row.excludedSegments),
+      row.speakers,
+      row.speakerOverrides,
+    ).map((source) => ({
+      ...base,
+      kind: label + " · Transcrição",
+      starts_at: source.start,
+      body: source.body,
+    })),
   ];
   return sourcePage(sources, offset, term);
 }
