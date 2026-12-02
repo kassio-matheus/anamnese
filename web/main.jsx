@@ -12,6 +12,8 @@ import {
   Building2,
   ChevronsUpDown,
   ClipboardList,
+  Eye,
+  EyeOff,
   LayoutGrid,
   LogOut,
   Menu,
@@ -58,13 +60,20 @@ function Auth({ onAuth, resetCode }) {
     space: "",
     kind: "clinic",
   });
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const confirming = register || Boolean(resetCode);
+  const mismatch =
+    confirming &&
+    values.confirmPassword !== "" &&
+    values.password !== values.confirmPassword;
   function change(key, value) {
     setValues((old) => ({ ...old, [key]: value }));
   }
   async function submit(e) {
     e.preventDefault();
+    if (confirming && values.password !== values.confirmPassword) return;
     setPending(true);
     setError("");
     const { email, password, confirmPassword, name, code, space, kind } =
@@ -182,26 +191,43 @@ function Auth({ onAuth, resetCode }) {
               </label>
             )}
             {!recovering && (
-              <label>
-                Senha
-                <Input
-                  type="password"
-                  required
-                  minLength={12}
-                  maxLength={128}
-                  value={values.password}
-                  onChange={(e) => change("password", e.target.value)}
-                  autoComplete={register ? "new-password" : "current-password"}
-                  placeholder={
-                    register ? "Ao menos 12 caracteres" : "Sua senha"
-                  }
-                />
-              </label>
+              <div className="field">
+                <label htmlFor="auth-password">Senha</label>
+                <div className="password-input">
+                  <Input
+                    id="auth-password"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={12}
+                    maxLength={128}
+                    value={values.password}
+                    onChange={(e) => change("password", e.target.value)}
+                    autoComplete={
+                      confirming ? "new-password" : "current-password"
+                    }
+                    placeholder={
+                      confirming ? "Ao menos 12 caracteres" : "Sua senha"
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    onClick={() => setShowPassword((shown) => !shown)}
+                    aria-controls="auth-password"
+                    aria-pressed={showPassword}
+                    aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                    title={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  >
+                    {showPassword ? <Eye size={16} /> : <EyeOff size={16} />}
+                  </button>
+                </div>
+              </div>
             )}
-            {(register || resetCode) && (
-              <label>
-                Confirmar senha
+            {confirming && (
+              <div className="field">
+                <label htmlFor="auth-confirm-password">Confirmar senha</label>
                 <Input
+                  id="auth-confirm-password"
                   type="password"
                   minLength={12}
                   maxLength={128}
@@ -209,8 +235,22 @@ function Auth({ onAuth, resetCode }) {
                   value={values.confirmPassword}
                   onChange={(e) => change("confirmPassword", e.target.value)}
                   autoComplete="new-password"
+                  placeholder="Repita a senha"
+                  aria-invalid={mismatch || undefined}
+                  aria-describedby={
+                    mismatch ? "auth-password-mismatch" : undefined
+                  }
                 />
-              </label>
+                {mismatch && (
+                  <small
+                    id="auth-password-mismatch"
+                    className="field-error"
+                    role="alert"
+                  >
+                    Senhas incompatíveis
+                  </small>
+                )}
+              </div>
             )}
             {register && (
               <>
@@ -282,6 +322,8 @@ function Auth({ onAuth, resetCode }) {
                     setRecovering(false);
                     setError("");
                     setSent(false);
+                    setShowPassword(false);
+                    change("confirmPassword", "");
                   }}
                 >
                   {register || recovering ? "Voltar ao login" : "Criar conta"}
@@ -292,6 +334,7 @@ function Auth({ onAuth, resetCode }) {
                     onClick={() => {
                       setRecovering(true);
                       setError("");
+                      setShowPassword(false);
                     }}
                   >
                     Esqueci minha senha

@@ -997,6 +997,47 @@ td:last-child {
   font-weight: 540;
   line-height: 1.45;
 }
+.form-stack .field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.password-input {
+  position: relative;
+}
+.form-stack .password-input input {
+  padding-right: 38px;
+}
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.password-toggle:hover {
+  background: var(--hover);
+  color: var(--green);
+}
+.form-stack input[aria-invalid="true"] {
+  border-color: #e3aaa3;
+}
+.form-stack input[aria-invalid="true"]:focus-visible {
+  outline-color: #c0645a;
+}
+.field-error {
+  color: #a3423a;
+  font-size: 12px;
+  font-weight: 560;
+}
 .checkbox input {
   accent-color: #32795d;
   margin: 2px 0 0;
