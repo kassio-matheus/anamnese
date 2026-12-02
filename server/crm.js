@@ -65,7 +65,7 @@ function shape(row) {
 }
 export async function patientPage(
   orgId,
-  { id, ids, q, cursor, limit = 20 } = {},
+  { id, ids, q, cursor, recent, limit = 20 } = {},
 ) {
   const filters = ["tenantRef[eq]:" + orgId];
   if (id) filters.push("id[eq]:" + id);
@@ -85,7 +85,9 @@ export async function patientPage(
     filter: "and(" + filters.join(",") + ")",
     limit: String(limit),
   });
-  if (cursor) params.set("startingAfter", cursor);
+  if (recent)
+    params.set("order_by", "createdAt[DescNullsLast],id[DescNullsLast]");
+  if (cursor) params.set("starting_after", cursor);
   const { data, pageInfo, totalCount } = await twenty(
     "/rest/" + object + "?" + params,
   );
@@ -125,7 +127,8 @@ export async function writePatient(orgId, values, id) {
     body: {
       name: values.name,
       tenantRef: orgId,
-      birthDate: values.birthDate || null,
+      birthDate:
+        values.birthDate === undefined ? undefined : values.birthDate || null,
       contactEmail: values.email,
       contactPhone: values.phone,
       profileNotes: values.notes,

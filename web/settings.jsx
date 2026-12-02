@@ -1,3 +1,4 @@
+import { PasswordField } from "./password-field";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { DetailInputs, orgLabels } from "./profile-fields";
@@ -133,6 +134,10 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
     password: "",
     confirmPassword: "",
   });
+  const mismatch = Boolean(
+    passwords.confirmPassword &&
+      passwords.password !== passwords.confirmPassword,
+  );
   const [newField, setNewField] = useState({ label: "", prompt: "" });
   const fields = useLoad(() => call("/patient-fields"), [call]);
   const [memberSearch, setMemberSearch] = useState("");
@@ -407,6 +412,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           className="form-stack form-panel"
           onSubmit={(e) => {
             e.preventDefault();
+            if (mismatch) return;
             action(
               "password",
               async () => {
@@ -429,25 +435,24 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
             password: "Nova senha",
             confirmPassword: "Confirmar nova senha",
           }).map(([key, label]) => (
-            <label key={key}>
-              {label}
-              <Input
-                type="password"
-                autoComplete={
-                  key === "current" ? "current-password" : "new-password"
-                }
-                required
-                minLength={12}
-                maxLength={128}
-                value={passwords[key]}
-                onChange={(e) =>
-                  setPasswords({ ...passwords, [key]: e.target.value })
-                }
-              />
-            </label>
+            <PasswordField
+              key={key}
+              label={label}
+              value={passwords[key]}
+              autoComplete={
+                key === "current" ? "current-password" : "new-password"
+              }
+              mismatch={key === "confirmPassword" && mismatch}
+              onChange={(e) =>
+                setPasswords({ ...passwords, [key]: e.target.value })
+              }
+            />
           ))}
           <div>
-            <Button variant="primary" disabled={Boolean(status.key)}>
+            <Button
+              variant="primary"
+              disabled={Boolean(status.key) || mismatch}
+            >
               Alterar senha
             </Button>
           </div>

@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/dialog";
 import { useEffect, useState } from "react";
 import {
-  Activity,
   ArrowRight,
   Check,
   ChevronDown,
@@ -103,13 +102,6 @@ export const initials = (name = "") =>
     .toUpperCase();
 export const relativeDate = (value) =>
   date(value, { day: "2-digit", month: "short" });
-export function Mark({ small = false }) {
-  return (
-    <span className={"mark" + (small ? " small" : "")}>
-      <Activity size={small ? 18 : 20} strokeWidth={2.1} />
-    </span>
-  );
-}
 export function Avatar({ name, size = "" }) {
   const n = [...(name || "")].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
   return (
@@ -166,7 +158,11 @@ export function VisitPdfActions({ base, visit }) {
         <Eye size={16} aria-hidden="true" />
         Visualizar PDF
       </a>
-      <a className="button" href={url} aria-label={"Baixar PDF de " + visit.title}>
+      <a
+        className="button"
+        href={url}
+        aria-label={"Baixar PDF de " + visit.title}
+      >
         <Download size={16} aria-hidden="true" />
         Baixar PDF
       </a>

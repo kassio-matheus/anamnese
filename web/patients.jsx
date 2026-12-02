@@ -1,3 +1,4 @@
+import { patientAge } from "./patient-age";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -203,7 +204,7 @@ export function Patients({ call, go }) {
               <TableHeader>
                 <TableRow>
                   <TableHead>Nome</TableHead>
-                  <TableHead>Nascimento</TableHead>
+                  <TableHead>Nascimento e idade</TableHead>
                   <TableHead>E-mail</TableHead>
                   <TableHead>Telefone</TableHead>
                   <TableHead />
@@ -221,10 +222,27 @@ export function Patients({ call, go }) {
                         <strong>{item.name}</strong>
                       </button>
                     </TableCell>
-                    <TableCell>{date(item.birthDate)}</TableCell>
+                    <TableCell>
+                      {date(item.birthDate)}
+                      {item.birthDate && (
+                        <small className="cell-age">
+                          {patientAge(item.birthDate)}
+                        </small>
+                      )}
+                    </TableCell>
                     <TableCell>{item.email || "—"}</TableCell>
                     <TableCell>{item.phone || "—"}</TableCell>
                     <TableCell>
+                      <button
+                        className="icon-button patient-start"
+                        title={"Iniciar consulta com " + item.name}
+                        aria-label={"Iniciar consulta com " + item.name}
+                        onClick={() =>
+                          go("/consultas/nova?paciente=" + item.id)
+                        }
+                      >
+                        <Mic size={17} />
+                      </button>
                       <button
                         className="icon-button"
                         onClick={() => go("/pacientes/" + item.id)}
@@ -313,6 +331,7 @@ export function Patient({ call, id, go, openChat, base }) {
         <div className="profile-grid">
           {[
             ["Nascimento", date(record.birthDate), CalendarDays],
+            ["Idade", patientAge(record.birthDate), CalendarDays],
             ["E-mail", record.email || "—", Mail],
             ["Telefone", record.phone || "—", Phone],
             ["Observações", record.notes || "—", FileText],

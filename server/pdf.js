@@ -1,6 +1,12 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { buffer } from "node:stream/consumers";
 import PDFDocument from "pdfkit";
 import { intakeQuestions, sections } from "./clinical.js";
+
+const logo = ["../dist/geminesis.png", "../public/geminesis.png"]
+  .map((path) => fileURLToPath(new URL(path, import.meta.url)))
+  .find((path) => existsSync(path));
 
 export function renderPDF(record, patientName, org) {
   const pdf = new PDFDocument({
@@ -13,13 +19,14 @@ export function renderPDF(record, patientName, org) {
       dateStyle: "full",
       timeZone: "America/Maceio",
     }).format(new Date(d));
+  if (logo) pdf.image(logo, { width: 125 }).moveDown();
   if (record.mode === "demo")
     pdf.font("Helvetica-Bold").text("DEMONSTRAÇÃO · CASO FICTÍCIO");
   pdf
     .fillColor("#31664f")
     .font("Helvetica-Bold")
     .fontSize(11)
-    .text("GÊMINIOS  /  " + org.name.toUpperCase());
+    .text(org.name.toUpperCase());
   pdf.moveDown(1.2).fillColor("#22282b").fontSize(28).text("Anamnese aprovada");
   pdf
     .moveDown(0.6)

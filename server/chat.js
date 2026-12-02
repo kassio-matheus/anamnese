@@ -1,8 +1,10 @@
+import { sections, intakeQuestions } from "./clinical.js";
+import { httpError } from "./security.js";
 import { query } from "./db.js";
 import { patientPage } from "./crm.js";
-import { detailedPatient, profileLabels } from "./patient-details.js";
-import { listVisits } from "./visits.js";
-import { answer, embed, hasAI } from "./ai.js";
+import { profileLabels } from "./patient-details.js";
+import { visit } from "./visits.js";
+import { embed } from "./ai.js";
 
 const normalize = (text) =>
   text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -15,7 +17,7 @@ const words = (text) =>
   [...new Set(normalize(text).match(/[a-z0-9]{3,}/g) ?? [])]
     .filter((word) => !stop.has(word))
     .slice(0, 20);
-const guidance = [
+export const guidance = [
   {
     kind: "Ajuda",
     target: "/consultas/nova",
@@ -50,7 +52,7 @@ function cosine(a, b) {
   return aa && bb ? dot / Math.sqrt(aa * bb) : 0;
 }
 
-async function findNamed(orgId, question) {
+export async function findNamed(orgId, question) {
   const raw = question.match(/[\p{L}]{3,}/gu) ?? [];
   const tokens = [
     ...new Set(raw.filter((word) => !stop.has(normalize(word)))),
@@ -74,227 +76,153 @@ async function findNamed(orgId, question) {
   return full.length ? full : [...matches.values()];
 }
 
-export async function ask(org, { question, patientId, history }) {
-  const previous = history.at(-1)?.question ?? "";
-  const q = normalize(question);
-  const isHelp =
-    /^(como (eu |posso )?(usar|faco|criar|cadastrar|gravar|exportar|convidar|configurar|alterar|trocar|aprovar)|onde (fica|posso|altero|configuro)|o que (voce|o assistente) (faz|pode))/.test(
-      q,
-    );
-  const isOverview =
-    /quant[oa]s?\s+(pacientes|consultas)|consultas\s+(?:(?:estao|foram)\s+)?(recentes|pendentes|aprovadas|em revisao)|dados (da organizacao|do espaco)/.test(
-      q,
-    );
-  let profiles = patientId ? [await detailedPatient(org.id, patientId)] : [];
-  if (!patientId && !isHelp && !isOverview) {
-    const found = await findNamed(org.id, question);
-    const relevant = found.length
-      ? found
-      : previous
-        ? await findNamed(org.id, previous)
-        : [];
-    if (relevant.length > 1) {
-      return {
-        answer:
-          "Encontrei mais de um paciente com esse nome. Selecione o paciente para continuar.",
-        mode: "local",
-        sources: relevant.slice(0, 8).map((p, i) => ({
-          citation: i + 1,
-          patientId: p.id,
-          patientName: p.name,
-          kind: "Cadastro",
-          excerpt: p.name,
-        })),
-      };
-    }
-    if (relevant.length)
-      profiles = [await detailedPatient(org.id, relevant[0].id)];
-  }
-  const scoped = profiles[0]?.id;
-  const ai = hasAI(org);
-  const terms = [
-    ...new Set([...words(question), ...words(previous).slice(0, 5)]),
-  ].slice(0, 20);
+export async function clinicalSources(org, scoped, question, semantic = false) {
+  const terms = words(question);
   const chosen = [];
-  if (isHelp) chosen.push(...guidance);
-  if (isOverview) {
-    const status = /em revisao/.test(q)
-      ? "draft"
-      : /consultas (?:foram |estao )?aprovadas/.test(q)
-        ? "approved"
-        : undefined;
-    const [
-      page,
-      visits,
-      {
-        rows: [counts],
-      },
-    ] = await Promise.all([
-      patientPage(org.id, { limit: 1 }),
-      listVisits(org.id, { limit: 8, patientId: scoped, status }),
-      query(
-        `SELECT count(*)::int total,count(*) FILTER(WHERE status='draft')::int drafts,
-        count(*) FILTER(WHERE status='approved')::int approved FROM geminios.visits WHERE org_id=$1 AND ($2::uuid IS NULL OR patient_id=$2)`,
-        [org.id, scoped ?? null],
-      ),
-    ]);
-    const details = Object.entries({
-      legalName: "Razão social",
-      specialty: "Especialidade",
-      taxId: "Registro",
-      phone: "Telefone",
-      email: "E-mail",
-      address: "Endereço",
-      city: "Cidade",
-      region: "Região",
-    }).flatMap(([key, label]) =>
-      org.details?.[key] ? [label + ": " + org.details[key]] : [],
-    );
-    chosen.push({
-      kind: "Organização",
-      target: "/configuracoes",
-      body: `${org.name} · ${org.kind}. ${scoped ? "" : `Pacientes: ${page.total ?? page.items.length}. `}Consultas: ${counts.total}. Em revisão: ${counts.drafts}. Aprovadas: ${counts.approved}. ${details.join(" · ")}`,
-    });
-    chosen.push(
-      ...visits.items.map((item) => ({
-        kind: "Consulta",
-        visitId: item.id,
-        patientName: item.patientName,
-        date: item.createdAt,
-        body: item.title + " · " + item.status,
-      })),
-    );
-  }
-  if (!isHelp && !isOverview) {
-    const search = terms.join("|");
-    const base = `SELECT s.source_id,s.kind,s.body,s.starts_at,s.embedding,v.id AS "visitId",v.patient_id AS "patientId",
+  const search = terms.join("|");
+  const base = `SELECT s.source_id,s.kind,s.body,s.starts_at,s.embedding,v.id AS "visitId",v.patient_id AS "patientId",
       v.patient_name AS "patientName",v.created_at AS date
       FROM geminios.sources s JOIN geminios.visits v ON v.id=s.visit_id
       WHERE v.org_id=$1 AND v.status='approved' AND ($2::uuid IS NULL OR v.patient_id=$2)`;
-    const [lexical, recent, vector] = await Promise.all([
-      search
-        ? query(
-            base +
-              ` AND to_tsvector('portuguese',s.body) @@ to_tsquery('portuguese',$3)
+  const [lexical, recent, vector] = await Promise.all([
+    search
+      ? query(
+          base +
+            ` AND to_tsvector('portuguese',s.body) @@ to_tsquery('portuguese',$3)
         ORDER BY ts_rank(to_tsvector('portuguese',s.body),to_tsquery('portuguese',$3)) DESC,v.created_at DESC LIMIT 100`,
-            [org.id, scoped ?? null, search],
-          )
-        : { rows: [] },
-      scoped
-        ? query(base + " ORDER BY v.created_at DESC,s.source_id LIMIT 160", [
-            org.id,
-            scoped,
-          ])
-        : { rows: [] },
-      ai && scoped
-        ? embed(org, [question])
-            .then(([value]) => value)
-            .catch(() => null)
-        : null,
-    ]);
-    const candidates = [
-      ...new Map(
-        [...lexical.rows, ...recent.rows].map((r) => [
-          r.visitId + "/" + r.source_id,
-          r,
-        ]),
-      ).values(),
-    ];
-    const ranked = candidates
-      .map((r) => {
-        const body = normalize(r.body);
-        return {
-          ...r,
-          score:
-            terms.filter((term) => body.includes(term)).length * 0.2 +
-            Math.max(0, cosine(r.embedding, vector)),
-        };
-      })
-      .sort((a, b) => b.score - a.score);
-    chosen.push(
-      ...ranked.filter((r) => r.score > 0 || (ai && scoped)).slice(0, 20),
-    );
-    const unknown = [
-      ...new Set(
-        chosen
-          .filter((r) => r.patientId && !r.patientName)
-          .map((r) => r.patientId),
-      ),
-    ];
-    if (unknown.length) {
-      const { items } = await patientPage(org.id, {
-        ids: unknown,
-        limit: unknown.length,
-      });
-      const names = new Map(items.map((p) => [p.id, p.name]));
-      for (const item of chosen) item.patientName ||= names.get(item.patientId);
-    }
-    for (const p of profiles) {
-      const extras = Object.entries(profileLabels).flatMap(([key, label]) =>
-        p.details[key] ? [label + ": " + p.details[key]] : [],
-      );
-      const custom = p.fields.flatMap((field) =>
-        p.custom[field.id] ? [field.label + ": " + p.custom[field.id]] : [],
-      );
-      chosen.push({
-        kind: "Cadastro",
-        patientId: p.id,
-        patientName: p.name,
-        date: p.createdAt,
-        body: [
-          p.name,
-          p.birthDate && "Nascimento: " + p.birthDate,
-          p.email && "E-mail: " + p.email,
-          p.phone && "Telefone: " + p.phone,
-          p.notes,
-          ...extras,
-          ...custom,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      });
-    }
-  }
-  const fallback =
-    "Não encontrei informações suficientes nas fontes deste espaço. Tente selecionar um paciente ou informar um nome e um detalhe da consulta.";
-  if (!chosen.length) return { answer: fallback, sources: [], mode: "local" };
-  const display = (item, citation) => ({
-    citation,
-    patientId: item.patientId,
-    patientName: item.patientName,
-    visitId: item.visitId,
-    date: item.date,
-    kind: item.kind,
-    target: item.target,
-    excerpt: item.body.slice(0, 1100),
-    start: item.starts_at == null ? null : Number(item.starts_at),
-  });
-  if (ai) {
-    try {
-      const result = await answer(org, question, history, chosen);
-      const sources = [...new Set(result.sourceIds)]
-        .filter((id) => id >= 1 && id <= chosen.length)
-        .map((id) => display(chosen[id - 1], id));
+          [org.id, scoped ?? null, search],
+        )
+      : { rows: [] },
+    scoped
+      ? query(base + " ORDER BY v.created_at DESC,s.source_id LIMIT 160", [
+          org.id,
+          scoped,
+        ])
+      : { rows: [] },
+    semantic && scoped
+      ? embed(org, [question])
+          .then(([value]) => value)
+          .catch(() => null)
+      : null,
+  ]);
+  const candidates = [
+    ...new Map(
+      [...lexical.rows, ...recent.rows].map((r) => [
+        r.visitId + "/" + r.source_id,
+        r,
+      ]),
+    ).values(),
+  ];
+  const ranked = candidates
+    .map((r) => {
+      const body = normalize(r.body);
       return {
-        answer: sources.length ? result.answer : fallback,
-        sources,
-        mode: "ai",
+        ...r,
+        score:
+          terms.filter((term) => body.includes(term)).length * 0.2 +
+          Math.max(0, cosine(r.embedding, vector)),
       };
-    } catch (error) {
-      return {
-        answer:
-          "A resposta da IA ficou indisponível. Veja as fontes encontradas.",
-        sources: chosen.slice(0, 5).map((r, i) => display(r, i + 1)),
-        mode: "local",
-        providerError: error.status ? error.message : undefined,
-      };
-    }
+    })
+    .sort((a, b) => b.score - a.score);
+  chosen.push(
+    ...ranked.filter((r) => r.score > 0 || (semantic && scoped)).slice(0, 20),
+  );
+  const unknown = [
+    ...new Set(
+      chosen
+        .filter((r) => r.patientId && !r.patientName)
+        .map((r) => r.patientId),
+    ),
+  ];
+  if (unknown.length) {
+    const { items } = await patientPage(org.id, {
+      ids: unknown,
+      limit: unknown.length,
+    });
+    const names = new Map(items.map((p) => [p.id, p.name]));
+    for (const item of chosen) item.patientName ||= names.get(item.patientId);
   }
+  return chosen;
+}
+
+export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
+  const row = await visit(orgId, id);
+  if (scoped && row.patientId !== scoped)
+    throw httpError(404, "Consulta não encontrada para este paciente.");
+  const transcript = row.transcript ?? [];
+  const note = row.note || {};
+  const base = {
+    visitId: id,
+    patientId: row.patientId,
+    patientName: row.patientName,
+    date: row.createdAt,
+  };
+  const label = row.status === "approved" ? "Aprovada" : "Não aprovada";
+  const sources = [
+    {
+      kind: "Consulta",
+      body: row.title + " · " + label + " · " + row.status,
+      ...base,
+    },
+    ...sections
+      .filter(([id]) => note[id]?.text)
+      .map(([id, title]) => ({
+        ...base,
+        kind: label + " · Anamnese",
+        body: title + " — " + note[id].text,
+        starts_at: transcript.find((s) => s.id === note[id].evidence?.[0])
+          ?.start,
+      })),
+    ...(row.intake ?? [])
+      .filter((entry) => entry.text)
+      .map((entry) => ({
+        ...base,
+        kind: label + " · Questionário",
+        body:
+          (intakeQuestions.find(([id]) => id === entry.id)?.[2] || entry.id) +
+          " — " +
+          entry.text,
+        starts_at: transcript.find((s) => s.id === entry.evidence?.[0])?.start,
+      })),
+    ...transcript.map((s) => ({
+      ...base,
+      kind: label + " · Transcrição",
+      starts_at: s.start,
+      body: (row.speakers[s.speaker] || s.speaker) + " — " + s.text,
+    })),
+  ];
+  const terms = words(term);
+  const filtered = terms.length
+    ? sources.filter((s) => terms.some((w) => normalize(s.body).includes(w)))
+    : sources;
   return {
-    answer: isHelp
-      ? "Use estes atalhos para acessar os recursos do Gêminios."
-      : "Encontrei estas fontes no espaço.",
-    sources: chosen.slice(0, 5).map((r, i) => display(r, i + 1)),
-    mode: "local",
+    items: filtered.slice(offset, offset + 18),
+    next: offset + 18 < filtered.length ? offset + 18 : null,
+  };
+}
+
+export function patientSource(p) {
+  const details = Object.entries(profileLabels).flatMap(([key, label]) =>
+    p.details?.[key] ? [label + ": " + p.details[key]] : [],
+  );
+  const custom = (p.fields ?? []).flatMap((f) =>
+    p.custom[f.id] ? [f.label + ": " + p.custom[f.id]] : [],
+  );
+  return {
+    kind: "Cadastro",
+    patientId: p.id,
+    patientName: p.name,
+    date: p.createdAt,
+    body: [
+      p.name,
+      p.birthDate && "Nascimento: " + p.birthDate,
+      p.email,
+      p.phone,
+      p.notes,
+      ...details,
+      ...custom,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   };
 }

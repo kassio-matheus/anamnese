@@ -1,3 +1,4 @@
+import { deletionWarning } from "./delete-visit";
 import { Textarea } from "@/components/ui/textarea";
 import { PatientPicker } from "./pagination";
 import { centered, positionBox } from "./chat-position";
@@ -14,8 +15,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Button, date, ErrorBox, time } from "./shared";
 
-export function Chat({ call, close, go, selection }) {
-  const [patient, setPatient] = useState(selection?.id ? selection : null);
+export function Chat({ call, close, go, selection, onMutation, conversation }) {
+  const initial = conversation.current;
+  const resume = !selection?.id || selection.id === initial?.patient?.id;
+  const [patient, setPatient] = useState(
+    selection?.id ? selection : (initial?.patient ?? null),
+  );
   const [box, setBox] = useState(centered);
   const [voice, setVoice] = useState("idle");
   const drag = useRef(null),
@@ -141,7 +146,25 @@ export function Chat({ call, close, go, selection }) {
       setVoice("idle");
     }
   }
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() =>
+    resume ? (initial?.messages ?? []) : [],
+  );
+  useEffect(() => {
+    conversation.current = {
+      patient,
+      messages: messages
+        .slice(-36)
+        .map((m) =>
+          m.action
+            ? {
+                ...m,
+                action: null,
+                answer: "A proposta foi encerrada ao fechar a conversa.",
+              }
+            : m,
+        ),
+    };
+  }, [messages, patient, conversation]);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -160,16 +183,76 @@ export function Chat({ call, close, go, selection }) {
     setError("");
     setInput("");
   }
+  const actionLock = useRef(false);
+  function updateAction(index, changes) {
+    setMessages((old) =>
+      old.map((item, i) => (i === index ? { ...item, ...changes } : item)),
+    );
+  }
+  async function confirmAction(index, action) {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await call(action.path, {
+        method: action.method,
+        data: action.data,
+      });
+      const target =
+        action.path.startsWith("/patients") && saved?.id
+          ? "/pacientes/" + saved.id
+          : action.path.startsWith("/visits/")
+            ? action.method === "DELETE"
+              ? "/consultas"
+              : "/consultas/" + saved.id
+            : "/configuracoes";
+      updateAction(index, {
+        action: null,
+        answer: "Concluído. " + action.title,
+        sources: [{ kind: "Ver na plataforma", target, excerpt: action.title }],
+      });
+      onMutation(action);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
+  }
   async function submit(question) {
     const clean = question.trim();
-    if (!clean || active.current || voice !== "idle") return;
+    if (!clean || active.current || actionLock.current || voice !== "idle")
+      return;
     const controller = new AbortController();
     active.current = controller;
     const history = messages
-      .filter((item) => item.role === "user")
-      .slice(-6)
-      .map((item) => ({ question: item.text }));
-    setMessages((old) => [...old, { role: "user", text: clean }]);
+      .flatMap((item, index) => {
+        if (item.role !== "user") return [];
+        const reply = messages[index + 1];
+        return [
+          {
+            question: item.text,
+            answer:
+              reply?.role === "assistant"
+                ? reply.answer.slice(0, 4000)
+                : undefined,
+          },
+        ];
+      })
+      .slice(-6);
+    setMessages((old) => [
+      ...old.map((item) =>
+        item.action
+          ? {
+              ...item,
+              action: null,
+              answer: "A proposta anterior foi encerrada.",
+            }
+          : item,
+      ),
+      { role: "user", text: clean },
+    ]);
     setInput("");
     setError("");
     setBusy(true);
@@ -179,6 +262,7 @@ export function Chat({ call, close, go, selection }) {
         signal: controller.signal,
         data: {
           question: clean,
+          page: location.pathname,
           ...(patient ? { patientId: patient.id } : {}),
           history,
         },
@@ -201,15 +285,15 @@ export function Chat({ call, close, go, selection }) {
         "O que consta na última consulta?",
       ]
     : [
-        "Como exportar uma anamnese?",
+        "Quem são os meus últimos 5 pacientes?",
         "Quais consultas estão em revisão?",
-        "Como adicionar um campo personalizado?",
+        "Quando a dor de Laura Campos começou?",
       ];
   return (
     <aside
       className="chat-drawer chat-window"
       role="dialog"
-      aria-label="Assistente Gêminios"
+      aria-label="Assistente Geminesis"
       style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
     >
       {["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => (
@@ -226,7 +310,7 @@ export function Chat({ call, close, go, selection }) {
           <Sparkles size={18} />
         </span>
         <div>
-          <strong>Assistente Gêminios</strong>
+          <strong>Assistente Geminesis</strong>
           <small>Prontuário e recursos do espaço</small>
         </div>
         <button
@@ -247,6 +331,7 @@ export function Chat({ call, close, go, selection }) {
         </button>
         <button
           className="icon-button"
+          disabled={busy}
           onClick={() => reset()}
           aria-label="Nova conversa"
         >
@@ -283,7 +368,11 @@ export function Chat({ call, close, go, selection }) {
             </p>
             <div>
               {prompts.map((prompt) => (
-                <Button key={prompt} onClick={() => submit(prompt)}>
+                <Button
+                  disabled={busy}
+                  key={prompt}
+                  onClick={() => submit(prompt)}
+                >
                   {prompt}
                 </Button>
               ))}
@@ -303,6 +392,41 @@ export function Chat({ call, close, go, selection }) {
                     : "Assistente clínico"}
                 </span>
                 <p>{item.answer}</p>
+                {item.action && (
+                  <section className="chat-action">
+                    <strong>{item.action.title}</strong>
+                    <p>{item.action.detail}</p>
+                    {item.action.method === "DELETE" && (
+                      <p>{deletionWarning}</p>
+                    )}
+                    <div className="row-actions">
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          updateAction(i, {
+                            action: null,
+                            answer: "Ação cancelada.",
+                          })
+                        }
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        disabled={busy}
+                        className={
+                          item.action.method === "DELETE"
+                            ? "danger-solid"
+                            : "primary"
+                        }
+                        onClick={() => confirmAction(i, item.action)}
+                      >
+                        {item.action.method === "DELETE"
+                          ? "Confirmar exclusão"
+                          : "Confirmar alteração"}
+                      </Button>
+                    </div>
+                  </section>
+                )}
                 {item.providerError && (
                   <small className="provider-error">{item.providerError}</small>
                 )}
@@ -333,13 +457,15 @@ export function Chat({ call, close, go, selection }) {
                               : ""}
                             {source.kind}
                           </strong>
-                          <small>
-                            <Clock3 size={11} />
-                            {date(source.date)}
-                            {source.start == null
-                              ? ""
-                              : " · " + time(source.start)}
-                          </small>
+                          {source.date && (
+                            <small>
+                              <Clock3 size={11} />
+                              {date(source.date)}
+                              {source.start == null
+                                ? ""
+                                : " · " + time(source.start)}
+                            </small>
+                          )}
                         </span>
                         <span>{source.excerpt}</span>
                       </button>

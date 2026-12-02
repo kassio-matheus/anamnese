@@ -1,3 +1,12 @@
+import {
+  uuid,
+  string,
+  opt,
+  email,
+  orgInput,
+  patientInput,
+  patientPatch,
+} from "./inputs.js";
 import express from "express";
 import helmet from "helmet";
 import multer from "multer";
@@ -21,12 +30,7 @@ import {
   token,
 } from "./security.js";
 import { patientPage, patient } from "./crm.js";
-import {
-  detailedPatient,
-  fieldsFor,
-  profileLabels,
-  savePatient,
-} from "./patient-details.js";
+import { detailedPatient, fieldsFor, savePatient } from "./patient-details.js";
 import { recover, recoveryAvailable, updatePassword } from "./passwords.js";
 import { hasAI, verifyKey, keyFor, transcribe } from "./ai.js";
 import {
@@ -48,56 +52,11 @@ import {
   roles,
   sections,
 } from "./clinical.js";
-import { ask } from "./chat.js";
+import { ask } from "./assistant.js";
 
 const app = express();
 const prod = process.env.NODE_ENV === "production";
 const root = fileURLToPath(new URL("../", import.meta.url));
-const uuid = z.uuid();
-const string = (max = 160) => z.string().trim().min(1).max(max);
-const opt = (max) => z.string().trim().max(max).default("");
-const email = z.string().trim().toLowerCase().pipe(z.email().max(200));
-const orgDetails = z
-  .object({
-    legalName: opt(180),
-    specialty: opt(100),
-    taxId: opt(30),
-    phone: opt(50),
-    email: opt(200),
-    address: opt(240),
-    city: opt(100),
-    region: opt(70),
-  })
-  .partial();
-const orgInput = z.object({
-  name: string(),
-  kind: z.enum([
-    "clinic",
-    "office",
-    "hospital",
-    "independent",
-    "laboratory",
-    "telehealth",
-    "other",
-  ]),
-  details: orgDetails.optional(),
-});
-const patientInput = z.object({
-  name: string(),
-  birthDate: z.union([z.iso.date(), z.literal("")]).default(""),
-  email: z.union([email, z.literal("")]).default(""),
-  phone: opt(50),
-  notes: opt(2000),
-  details: z
-    .object(
-      Object.fromEntries(
-        Object.keys(profileLabels).map((name) => [name, opt(300)]),
-      ),
-    )
-    .partial()
-    .optional(),
-  custom: z.record(uuid, z.string().trim().max(2000)).optional(),
-});
 const patientId = (req) => uuid.parse(req.params.patientId);
 const visitId = (req) => uuid.parse(req.params.visitId);
 const throttle = (windowMs, limit) =>
@@ -140,7 +99,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.2.0" });
+  res.json({ status: "ok", version: "0.3.0" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -157,7 +116,7 @@ const passwordInput = z.string().min(12).max(128);
 const credentials = z.object({ email, password: passwordInput });
 function checkConfirmation(data) {
   if (data.password !== data.confirmPassword)
-    throw httpError(422, "As senhas não conferem.");
+    throw httpError(422, "Senhas incompatíveis.");
 }
 app.post("/api/auth/recover", authThrottle, async (req, res) => {
   const input = z.object({ email }).parse(req.body);
@@ -376,7 +335,7 @@ org.post("/patients", writeThrottle, async (req, res) =>
 );
 org.patch("/patients/:patientId", writeThrottle, async (req, res) =>
   res.json(
-    await savePatient(req.org.id, patientInput.parse(req.body), patientId(req)),
+    await savePatient(req.org.id, patientPatch(req.body), patientId(req)),
   ),
 );
 
@@ -403,10 +362,10 @@ org.get("/members", async (req, res) => {
   res.json({ items, next: rows.length > limit ? items.at(-1).email : null });
 });
 org.patch("/settings", owner, async (req, res) => {
-  const data = orgInput.parse(req.body);
+  const data = orgInput.partial().parse(req.body);
   await query(
-    "UPDATE geminios.organizations SET name=$2,kind=$3,details=details || $4::jsonb WHERE id=$1",
-    [req.org.id, data.name, data.kind, data.details ?? {}],
+    "UPDATE geminios.organizations SET name=COALESCE($2,name),kind=COALESCE($3,kind),details=details || $4::jsonb WHERE id=$1",
+    [req.org.id, data.name ?? null, data.kind ?? null, data.details ?? {}],
   );
   res.json({ ok: true });
 });
@@ -566,6 +525,14 @@ org.post("/demo", throttle(60000, 8), async (req, res) => {
 org.get("/visits/:visitId", async (req, res) =>
   res.json(await visit(req.org.id, visitId(req))),
 );
+org.delete("/visits/:visitId", writeThrottle, async (req, res) => {
+  const { rowCount } = await query(
+    "DELETE FROM geminios.visits WHERE org_id=$1 AND id=$2",
+    [req.org.id, visitId(req)],
+  );
+  if (!rowCount) throw httpError(404, "Consulta não encontrada.");
+  res.json({ ok: true });
+});
 org.post("/visits/:visitId/retry", writeThrottle, async (req, res) =>
   res.json(await retryVisit(req.org, visitId(req))),
 );
@@ -602,12 +569,14 @@ org.get("/visits/:visitId/pdf", async (req, res) => {
   const id = visitId(req);
   const data = await downloadPDF(req.org, req.user, id);
   const disposition = req.query.view === "inline" ? "inline" : "attachment";
-  res.set({
-    "Content-Type": "application/pdf",
-    "Content-Length": String(data.length),
-    "Content-Disposition": `${disposition}; filename="anamnese-${id}.pdf"`,
-    "Cache-Control": "private, no-store",
-  }).end(data);
+  res
+    .set({
+      "Content-Type": "application/pdf",
+      "Content-Length": String(data.length),
+      "Content-Disposition": `${disposition}; filename="anamnese-${id}.pdf"`,
+      "Cache-Control": "private, no-store",
+    })
+    .end(data);
 });
 org.get("/visits/:visitId/audio", async (req, res) => {
   const id = visitId(req);
@@ -674,14 +643,20 @@ org.post("/chat", throttle(60000, 18), async (req, res) => {
   const input = z
     .object({
       question: string(1200),
+      page: z.string().max(250).optional(),
       patientId: uuid.optional(),
       history: z
-        .array(z.object({ question: string(1200) }))
+        .array(
+          z.object({
+            question: string(1200),
+            answer: z.string().max(4000).optional(),
+          }),
+        )
         .max(6)
         .default([]),
     })
     .parse(req.body);
-  res.json(await ask(req.org, input));
+  res.json(await ask(req.org, req.user, input));
 });
 
 app.use("/api", (req, res) =>
@@ -724,7 +699,7 @@ const cleanup = setInterval(
 );
 cleanup.unref();
 const server = app.listen(Number(process.env.PORT || 3000), "0.0.0.0", () =>
-  console.info("Gêminios pronto."),
+  console.info("Geminesis pronto."),
 );
 for (const event of ["SIGINT", "SIGTERM"])
   process.once(event, () => {

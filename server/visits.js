@@ -102,12 +102,13 @@ export async function visit(orgId, id, q = query) {
 // The caller holds the visit row lock until the archive has been committed.
 async function archivePDF(q, org, id) {
   const record = await visit(org.id, id, q);
-  const name = record.patientName || (await patient(org.id, record.patientId)).name;
+  const name =
+    record.patientName || (await patient(org.id, record.patientId)).name;
   const data = await renderPDF(record, name, org);
-  await q(
-    "INSERT INTO geminios.visit_pdfs (visit_id, data) VALUES ($1, $2)",
-    [id, data],
-  );
+  await q("INSERT INTO geminios.visit_pdfs (visit_id, data) VALUES ($1, $2)", [
+    id,
+    data,
+  ]);
   return data;
 }
 

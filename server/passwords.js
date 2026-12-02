@@ -40,7 +40,7 @@ export async function recover(email) {
       .sendMail({
         from: process.env.RECOVERY_FROM,
         to: email,
-        subject: "Redefinição de senha do Gêminios",
+        subject: "Redefinição de senha do Geminesis",
         text:
           "Use este link em até 30 minutos para redefinir sua senha:\n" +
           url.href,

@@ -1,3 +1,4 @@
+import { DeleteVisit } from "./delete-visit";
 import { Card } from "@/components/ui/card";
 import {
   Table,
@@ -82,6 +83,8 @@ export function VisitTable({
   go,
   showPatient = true,
   pdfBase,
+  call,
+  onDeleted,
   empty = "Nenhuma consulta por aqui",
 }) {
   if (!visits.length)
@@ -135,8 +138,24 @@ export function VisitTable({
               <TableCell>
                 <Badge status={visit.status} />
               </TableCell>
-              {pdfBase && <TableCell>{visit.status === "approved" ? <VisitPdfActions base={pdfBase} visit={visit} /> : "—"}</TableCell>}
+              {pdfBase && (
+                <TableCell>
+                  {visit.status === "approved" ? (
+                    <VisitPdfActions base={pdfBase} visit={visit} />
+                  ) : (
+                    "—"
+                  )}
+                </TableCell>
+              )}
               <TableCell>
+                {onDeleted && (
+                  <DeleteVisit
+                    visit={visit}
+                    call={call}
+                    onDeleted={onDeleted}
+                    compact
+                  />
+                )}
                 <button
                   className="icon-button"
                   aria-label={"Abrir " + visit.title}
@@ -186,7 +205,7 @@ export function Dashboard({ call, go, openChat }) {
           variant="primary"
           onClick={() => go("/consultas/nova")}
         >
-          Nova consulta
+          Iniciar consulta
         </Button>
       </div>
       <div className="command-hero">
@@ -295,7 +314,7 @@ export function Dashboard({ call, go, openChat }) {
   );
 }
 
-export function Visits({ call, go }) {
+export function Visits({ call, go, base }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [patient, setPatient] = useState(null);
@@ -351,7 +370,13 @@ export function Visits({ call, go }) {
         {state.loading && !state.value ? (
           <Loading />
         ) : (
-          <VisitTable visits={visits} go={go} />
+          <VisitTable
+            visits={visits}
+            go={go}
+            pdfBase={base}
+            call={call}
+            onDeleted={state.refresh}
+          />
         )}
         <PageControls state={state} />
       </section>

@@ -1,10 +1,11 @@
+import { PasswordField } from "./password-field";
 import { usePage, PageControls } from "./pagination";
 import { SearchBox } from "./shared";
 import "@fontsource-variable/inter";
 import "./theme.css";
 import "./styles.css";
 import { Input } from "@/components/ui/input";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
@@ -12,8 +13,6 @@ import {
   Building2,
   ChevronsUpDown,
   ClipboardList,
-  Eye,
-  EyeOff,
   LayoutGrid,
   LogOut,
   Menu,
@@ -29,7 +28,6 @@ import {
   ErrorBox,
   kinds,
   Loading,
-  Mark,
   request,
   TypeSelect,
 } from "./shared";
@@ -60,7 +58,6 @@ function Auth({ onAuth, resetCode }) {
     space: "",
     kind: "clinic",
   });
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const confirming = register || Boolean(resetCode);
@@ -112,11 +109,7 @@ function Auth({ onAuth, resetCode }) {
     <main className="auth-shell">
       <div className="auth-overview">
         <div className="brand">
-          <Mark />
-          <div>
-            <strong>Gêminios</strong>
-            <small>Anamnese clínica</small>
-          </div>
+          <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
         </div>
         <div className="auth-pitch">
           <p className="eyebrow">
@@ -130,14 +123,13 @@ function Auth({ onAuth, resetCode }) {
           <WaveIllustration />
         </div>
         <small className="auth-footer">
-          <Activity size={15} /> Gêminios · Hack IA++
+          <Activity size={15} /> Geminesis · Hack IA++
         </small>
       </div>
       <div className="auth-body">
         <div className="auth-card">
           <div className="brand mobile-brand">
-            <Mark />
-            <strong>Gêminios</strong>
+            <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
           </div>
           <h2>
             {resetCode
@@ -191,66 +183,26 @@ function Auth({ onAuth, resetCode }) {
               </label>
             )}
             {!recovering && (
-              <div className="field">
-                <label htmlFor="auth-password">Senha</label>
-                <div className="password-input">
-                  <Input
-                    id="auth-password"
-                    type={showPassword ? "text" : "password"}
-                    required
-                    minLength={12}
-                    maxLength={128}
-                    value={values.password}
-                    onChange={(e) => change("password", e.target.value)}
-                    autoComplete={
-                      confirming ? "new-password" : "current-password"
-                    }
-                    placeholder={
-                      confirming ? "Ao menos 12 caracteres" : "Sua senha"
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle"
-                    onClick={() => setShowPassword((shown) => !shown)}
-                    aria-controls="auth-password"
-                    aria-pressed={showPassword}
-                    aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                    title={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                  >
-                    {showPassword ? <Eye size={16} /> : <EyeOff size={16} />}
-                  </button>
-                </div>
-              </div>
+              <PasswordField
+                key={confirming ? "new" : "login"}
+                label={resetCode ? "Nova senha" : "Senha"}
+                value={values.password}
+                onChange={(e) => change("password", e.target.value)}
+                autoComplete={confirming ? "new-password" : "current-password"}
+                placeholder={
+                  confirming ? "Ao menos 12 caracteres" : "Sua senha"
+                }
+              />
             )}
             {confirming && (
-              <div className="field">
-                <label htmlFor="auth-confirm-password">Confirmar senha</label>
-                <Input
-                  id="auth-confirm-password"
-                  type="password"
-                  minLength={12}
-                  maxLength={128}
-                  required
-                  value={values.confirmPassword}
-                  onChange={(e) => change("confirmPassword", e.target.value)}
-                  autoComplete="new-password"
-                  placeholder="Repita a senha"
-                  aria-invalid={mismatch || undefined}
-                  aria-describedby={
-                    mismatch ? "auth-password-mismatch" : undefined
-                  }
-                />
-                {mismatch && (
-                  <small
-                    id="auth-password-mismatch"
-                    className="field-error"
-                    role="alert"
-                  >
-                    Senhas incompatíveis
-                  </small>
-                )}
-              </div>
+              <PasswordField
+                label="Confirmar senha"
+                autoComplete="new-password"
+                placeholder="Repita a senha"
+                value={values.confirmPassword}
+                onChange={(e) => change("confirmPassword", e.target.value)}
+                mismatch={mismatch}
+              />
             )}
             {register && (
               <>
@@ -295,7 +247,7 @@ function Auth({ onAuth, resetCode }) {
                 )}
               </>
             )}
-            <Button variant="primary" disabled={pending}>
+            <Button variant="primary" disabled={pending || mismatch}>
               {pending
                 ? "Aguarde…"
                 : resetCode
@@ -322,7 +274,6 @@ function Auth({ onAuth, resetCode }) {
                     setRecovering(false);
                     setError("");
                     setSent(false);
-                    setShowPassword(false);
                     change("confirmPassword", "");
                   }}
                 >
@@ -334,7 +285,6 @@ function Auth({ onAuth, resetCode }) {
                     onClick={() => {
                       setRecovering(true);
                       setError("");
-                      setShowPassword(false);
                     }}
                   >
                     Esqueci minha senha
@@ -368,6 +318,8 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [spaceModal, setSpaceModal] = useState(false);
   const [chat, setChat] = useState(null);
+  const conversation = useRef(null);
+  const [dataVersion, setDataVersion] = useState(0);
   const reloadMe = useCallback(async (selected) => {
     try {
       const id = selected || localStorage.getItem("geminios.org") || "";
@@ -408,6 +360,7 @@ function App() {
   }, []);
   const choose = useCallback(
     async (id) => {
+      conversation.current = null;
       await reloadMe(id);
       setWorkspaceMenu(false);
       setChat(null);
@@ -488,7 +441,8 @@ function App() {
         base={base}
       />
     );
-  else if (path === "/consultas") content = <Visits call={call} go={go} />;
+  else if (path === "/consultas")
+    content = <Visits call={call} go={go} base={base} />;
   else if (path === "/consultas/nova")
     content = (
       <NewVisit call={call} go={go} selected={params.get("paciente")} />
@@ -520,11 +474,7 @@ function App() {
       )}
       <aside className={"sidebar " + (mobileMenu ? "open" : "")}>
         <div className="brand">
-          <Mark />
-          <div>
-            <strong>Gêminios</strong>
-            <small>Anamnese clínica</small>
-          </div>
+          <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
         </div>
         <div className="workspace">
           <button
@@ -609,6 +559,7 @@ function App() {
               onClick={async () => {
                 await request("/auth/logout", { method: "POST", data: {} });
                 setChat(null);
+                conversation.current = null;
                 setAccount(null);
                 go("/");
               }}
@@ -639,7 +590,7 @@ function App() {
             </Button>
           </div>
         </header>
-        <main key={base + route}>{content}</main>
+        <main key={base + route + dataVersion}>{content}</main>
       </div>
       {chat && organization && (
         <Chat
@@ -648,6 +599,22 @@ function App() {
           close={() => setChat(null)}
           go={go}
           selection={chat}
+          conversation={conversation}
+          onMutation={(action) => {
+            if (action.path === "/settings") reloadMe(organization.id);
+            if (
+              action.method === "DELETE" &&
+              path === action.path.replace("/visits/", "/consultas/")
+            )
+              go("/consultas");
+            if (
+              ["/", "/pacientes", "/consultas", "/configuracoes"].includes(
+                path,
+              ) ||
+              path.startsWith("/pacientes/")
+            )
+              setDataVersion((v) => v + 1);
+          }}
         />
       )}
       {spaceModal && (

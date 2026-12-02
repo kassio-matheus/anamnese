@@ -1,3 +1,4 @@
+import { DeleteVisit } from "./delete-visit";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -543,29 +544,36 @@ export function Consultation({ id, call, base, go, config, startAt }) {
             {record.mode === "demo" ? " · Caso fictício" : ""}
           </p>
         </div>
-        {approved ? (
-          <VisitPdfActions base={base} visit={record} />
-        ) : (
-          canEdit && (
-            <div className="row-actions">
-              <Button
-                icon={Save}
-                disabled={status.pending}
-                onClick={() => save("review")}
-              >
-                Salvar rascunho
-              </Button>
-              <Button
-                icon={Check}
-                variant="primary"
-                disabled={status.pending || !note}
-                onClick={() => save("approve")}
-              >
-                Aprovar anamnese
-              </Button>
-            </div>
-          )
-        )}
+        <div className="row-actions">
+          <DeleteVisit
+            visit={record}
+            call={call}
+            onDeleted={() => go("/consultas")}
+          />
+          {approved ? (
+            <VisitPdfActions base={base} visit={record} />
+          ) : (
+            canEdit && (
+              <div className="row-actions">
+                <Button
+                  icon={Save}
+                  disabled={status.pending}
+                  onClick={() => save("review")}
+                >
+                  Salvar rascunho
+                </Button>
+                <Button
+                  icon={Check}
+                  variant="primary"
+                  disabled={status.pending || !note}
+                  onClick={() => save("approve")}
+                >
+                  Aprovar anamnese
+                </Button>
+              </div>
+            )
+          )}
+        </div>
       </div>
       <ErrorBox error={status.error || state.error} />
       {status.action === "review" && !status.pending && (

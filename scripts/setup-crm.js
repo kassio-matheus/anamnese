@@ -9,7 +9,7 @@ const objects = {
   namePlural: "clinicalPatients",
   labelSingular: "Paciente",
   labelPlural: "Pacientes",
-  description: "Cadastro de pacientes dos espaços clínicos Gêminios.",
+  description: "Cadastro de pacientes dos espaços clínicos Geminesis.",
   icon: "IconUserHeart",
   color: "green",
   isLabelSyncedWithName: false,
