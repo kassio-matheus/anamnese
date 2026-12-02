@@ -2,7 +2,6 @@ import {
   uuid,
   string,
   opt,
-  email,
   orgInput,
   patientInput,
   patientPatch,
@@ -15,23 +14,17 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { addOrg, initialize, query, transaction } from "./db.js";
+import { initialize, query, transaction } from "./db.js";
 import {
   account,
-  clearSession,
-  hash,
   httpError,
   organization,
   owner,
-  passwordHash,
-  safeEqual,
   seal,
-  setSession,
-  token,
+  openWorkspace,
 } from "./security.js";
 import { patientPage, patient } from "./crm.js";
 import { detailedPatient, fieldsFor, savePatient } from "./patient-details.js";
-import { recover, recoveryAvailable, updatePassword } from "./passwords.js";
 import { hasAI, verifyKey, keyFor, transcribe } from "./ai.js";
 import {
   createVisit,
@@ -99,7 +92,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.3.0" });
+  res.json({ status: "ok", version: "0.4.0" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -107,172 +100,11 @@ app.get("/api/config", (req, res) =>
     roles,
     models,
     intakeQuestions,
-    recoveryAvailable: recoveryAvailable(),
   }),
 );
 
-const authThrottle = throttle(15 * 60000, 30);
-const passwordInput = z.string().min(12).max(128);
-const credentials = z.object({ email, password: passwordInput });
-function checkConfirmation(data) {
-  if (data.password !== data.confirmPassword)
-    throw httpError(422, "Senhas incompatíveis.");
-}
-app.post("/api/auth/recover", authThrottle, async (req, res) => {
-  const input = z.object({ email }).parse(req.body);
-  if (!recoveryAvailable())
-    throw httpError(
-      503,
-      "A recuperação por e-mail ainda precisa ser configurada.",
-    );
-  void recover(input.email).catch(() =>
-    console.error("Falha na recuperação de senha."),
-  );
-  res.status(202).json({ ok: true });
-});
-app.post("/api/auth/reset", authThrottle, async (req, res) => {
-  const data = z
-    .object({
-      code: string(128),
-      password: passwordInput,
-      confirmPassword: passwordInput,
-    })
-    .parse(req.body);
-  checkConfirmation(data);
-  await updatePassword(res, data);
-  res.json({ ok: true });
-});
-app.put("/api/auth/password", account, authThrottle, async (req, res) => {
-  const data = z
-    .object({
-      current: passwordInput,
-      password: passwordInput,
-      confirmPassword: passwordInput,
-    })
-    .parse(req.body);
-  checkConfirmation(data);
-  await updatePassword(res, { ...data, userId: req.user.id });
-  res.json({ ok: true });
-});
-app.post("/api/auth/register", async (req, res) => {
-  const data = credentials
-    .extend({
-      name: string(),
-      confirmPassword: passwordInput,
-      code: string(128).optional(),
-      org: orgInput.optional(),
-    })
-    .parse(req.body);
-  checkConfirmation(data);
-  const id = randomUUID();
-  const password = await passwordHash(data.password);
-  const orgId = await transaction(async (q) => {
-    let invited;
-    if (data.code) {
-      const result = await q(
-        `UPDATE geminios.invites SET used_at=now()
-        WHERE token_hash=$1 AND expires_at>now() AND used_at IS NULL RETURNING org_id`,
-        [hash(data.code)],
-      );
-      invited = result.rows[0]?.org_id;
-      if (!invited)
-        throw httpError(403, "Código de acesso inválido ou vencido.");
-    }
-    if (!invited && !data.org)
-      throw httpError(422, "Informe o nome e tipo do primeiro espaço.");
-    const created = await q(
-      "INSERT INTO geminios.accounts VALUES($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING",
-      [id, data.name, data.email, password],
-    );
-    if (!created.rowCount)
-      throw httpError(409, "Já existe uma conta com este e-mail.");
-    if (!invited) return addOrg(q, id, data.org);
-    await q("INSERT INTO geminios.memberships VALUES($1,$2,'clinician')", [
-      invited,
-      id,
-    ]);
-    return invited;
-  });
-  await setSession(res, id);
-  res.status(201).json({ orgId });
-});
-app.post("/api/auth/login", authThrottle, async (req, res) => {
-  const data = credentials.parse(req.body);
-  const {
-    rows: [user],
-  } = await query("SELECT * FROM geminios.accounts WHERE email=$1", [
-    data.email,
-  ]);
-  const stored = user?.password || "0".repeat(32) + ":" + "0".repeat(128);
-  if (
-    !safeEqual(
-      await passwordHash(data.password, stored.split(":")[0]),
-      stored,
-    ) ||
-    !user
-  ) {
-    throw httpError(401, "E-mail ou senha inválidos.");
-  }
-  await setSession(res, user.id);
-  res.json({ ok: true });
-});
-app.post("/api/auth/logout", async (req, res) => {
-  await clearSession(req, res);
-  res.json({ ok: true });
-});
-app.get("/api/me", account, async (req, res) => {
-  const selected = uuid.safeParse(req.query.org);
-  const { rows } = await query(
-    `SELECT o.id,o.name,o.kind,m.role FROM geminios.organizations o
-     JOIN geminios.memberships m ON m.org_id=o.id WHERE m.user_id=$1
-     ORDER BY (o.id=$2::uuid) DESC NULLS LAST,o.created_at,o.id LIMIT 1`,
-    [req.user.id, selected.success ? selected.data : null],
-  );
-  res.json({ user: req.user, organization: rows[0] ?? null });
-});
-app.get("/api/workspaces", account, async (req, res) => {
-  const { q, cursor, limit } = pageInput.parse(req.query);
-  const after = cursor ? uuid.parse(cursor) : null;
-  const { rows } = await query(
-    `SELECT o.id,o.name,o.kind,m.role FROM geminios.memberships m
-    JOIN geminios.organizations o ON o.id=m.org_id WHERE m.user_id=$1
-    AND ($2='' OR strpos(lower(o.name),lower($2))>0) AND ($3::uuid IS NULL OR m.org_id>$3)
-    ORDER BY m.org_id LIMIT $4`,
-    [req.user.id, q, after, limit + 1],
-  );
-  const items = rows.slice(0, limit);
-  res.json({ items, next: rows.length > limit ? items.at(-1).id : null });
-});
-app.post("/api/orgs", account, throttle(60000, 12), async (req, res) => {
-  const data = orgInput.parse(req.body);
-  const id = await transaction((q) => addOrg(q, req.user.id, data));
-  res.status(201).json({ id });
-});
-app.post(
-  "/api/org-invitations",
-  account,
-  throttle(60000, 10),
-  async (req, res) => {
-    const { code } = z.object({ code: string(128) }).parse(req.body);
-    const id = await transaction(async (q) => {
-      const {
-        rows: [invite],
-      } = await q(
-        `UPDATE geminios.invites SET used_at=now()
-      WHERE token_hash=$1 AND expires_at>now() AND used_at IS NULL RETURNING org_id`,
-        [hash(code)],
-      );
-      if (!invite) throw httpError(403, "Convite inválido ou vencido.");
-      const result = await q(
-        "INSERT INTO geminios.memberships VALUES($1,$2,'clinician') ON CONFLICT DO NOTHING",
-        [invite.org_id, req.user.id],
-      );
-      if (!result.rowCount)
-        throw httpError(409, "Você já participa deste espaço.");
-      return invite.org_id;
-    });
-    res.json({ id });
-  },
+app.post("/api/workspace", throttle(60000, 45), async (req, res) =>
+  res.json(await openWorkspace(req, res)),
 );
 
 const org = express.Router({ mergeParams: true });
@@ -350,17 +182,6 @@ org.get("/settings", async (req, res) => {
     customKey: Boolean(req.org.ai_key),
   });
 });
-org.get("/members", async (req, res) => {
-  const { q, cursor, limit } = pageInput.parse(req.query);
-  const { rows } = await query(
-    `SELECT a.name,a.email,m.role FROM geminios.memberships m JOIN geminios.accounts a ON a.id=m.user_id
-      WHERE m.org_id=$1 AND ($2='' OR strpos(lower(a.name),lower($2))>0 OR strpos(a.email,lower($2))>0)
-      AND ($3::text IS NULL OR a.email>$3) ORDER BY a.email LIMIT $4`,
-    [req.org.id, q, cursor ?? null, limit + 1],
-  );
-  const items = rows.slice(0, limit);
-  res.json({ items, next: rows.length > limit ? items.at(-1).email : null });
-});
 org.patch("/settings", owner, async (req, res) => {
   const data = orgInput.partial().parse(req.body);
   await query(
@@ -392,15 +213,6 @@ org.put("/settings/ai", owner, throttle(60000, 10), async (req, res) => {
     customKey: Boolean(key),
   });
 });
-org.post("/invites", owner, throttle(60000, 12), async (req, res) => {
-  const code = token();
-  await query(
-    "INSERT INTO geminios.invites(token_hash,org_id,expires_at) VALUES($1,$2,now()+interval '7 days')",
-    [hash(code), req.org.id],
-  );
-  res.status(201).json({ code });
-});
-
 const mimeAliases = {
   "audio/webm": "audio/webm",
   "video/webm": "audio/webm",
@@ -691,10 +503,9 @@ await initialize();
 const stop = startWorker();
 const cleanup = setInterval(
   () =>
-    Promise.all([
-      query("DELETE FROM geminios.sessions WHERE expires_at <= now()"),
-      query("DELETE FROM geminios.password_resets WHERE expires_at<=now()"),
-    ]).catch(() => {}),
+    query("DELETE FROM geminios.sessions WHERE expires_at <= now()").catch(
+      () => {},
+    ),
   60 * 60_000,
 );
 cleanup.unref();

@@ -3,25 +3,14 @@ import {
   createDecipheriv,
   createHash,
   randomBytes,
-  scrypt as scryptCallback,
-  timingSafeEqual,
+  randomUUID,
 } from "node:crypto";
-import { promisify } from "node:util";
-import { query } from "./db.js";
+import { addOrg, query, transaction } from "./db.js";
 
-const scrypt = promisify(scryptCallback);
-export const token = () => randomBytes(32).toString("base64url");
-export const hash = (value) => createHash("sha256").update(value).digest("hex");
-export const safeEqual = (left, right) =>
-  timingSafeEqual(Buffer.from(hash(left)), Buffer.from(hash(right)));
+const token = () => randomBytes(32).toString("base64url");
+const hash = (value) => createHash("sha256").update(value).digest("hex");
 export const httpError = (status, message) =>
   Object.assign(new Error(message), { status });
-export async function passwordHash(
-  password,
-  salt = randomBytes(16).toString("hex"),
-) {
-  return salt + ":" + (await scrypt(password, salt, 64)).toString("hex");
-}
 function encryptionKey() {
   const key = process.env.APP_ENCRYPTION_KEY;
   if (!key || !/^[a-f0-9]{64}$/i.test(key))
@@ -47,44 +36,64 @@ export function unseal(value) {
   return Buffer.concat([cipher.update(data), cipher.final()]).toString("utf8");
 }
 
-const cookieName = "geminios_session";
+const cookieName = "geminesis_workspace";
 const cookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
   sameSite: "strict",
   path: "/",
+  maxAge: 365 * 86400000,
 };
-export function sessionCookie(req) {
-  return req.headers.cookie?.match(
-    /(?:^|;\s*)geminios_session=([A-Za-z0-9_-]{43})(?:;|$)/,
+
+async function browserAccount(req) {
+  const value = req.headers.cookie?.match(
+    /(?:^|;\s*)geminesis_workspace=([A-Za-z0-9_-]{43})(?:;|$)/,
   )?.[1];
-}
-export async function setSession(res, userId) {
-  const value = token();
-  await query(
-    "INSERT INTO geminios.sessions VALUES($1,$2,now()+interval '7 days')",
-    [hash(value), userId],
-  );
-  res.cookie(cookieName, value, { ...cookieOptions, maxAge: 7 * 86400000 });
-}
-export async function clearSession(req, res) {
-  const value = sessionCookie(req);
-  if (value)
-    await query("DELETE FROM geminios.sessions WHERE token_hash=$1", [
-      hash(value),
-    ]);
-  res.clearCookie(cookieName, cookieOptions);
-}
-export async function account(req, res, next) {
-  const value = sessionCookie(req);
-  if (!value) throw httpError(401, "Entre para acessar o espaço.");
+  if (!value) return null;
   const {
     rows: [user],
   } = await query(
-    "SELECT a.id,a.name,a.email FROM geminios.accounts a JOIN geminios.sessions s ON s.user_id=a.id WHERE s.token_hash=$1 AND s.expires_at>now()",
+    "SELECT a.id,a.name FROM geminios.accounts a JOIN geminios.sessions s ON s.user_id=a.id WHERE s.token_hash=$1 AND s.expires_at>now() AND a.email LIKE '%@workspace.geminesis.invalid'",
     [hash(value)],
   );
-  if (!user) throw httpError(401, "Sua sessão expirou.");
+  return user;
+}
+
+export async function openWorkspace(req, res) {
+  const user = await browserAccount(req);
+  if (user) {
+    const {
+      rows: [org],
+    } = await query(
+      "SELECT o.id,o.name,o.kind FROM geminios.organizations o JOIN geminios.memberships m ON m.org_id=o.id WHERE m.user_id=$1",
+      [user.id],
+    );
+    if (org) return org;
+  }
+  const id = randomUUID();
+  const value = token();
+  const profile = { name: "Clínica Geminesis", kind: "clinic" };
+  const orgId = await transaction(async (q) => {
+    await q("INSERT INTO geminios.accounts VALUES($1,$2,$3,$4)", [
+      id,
+      profile.name,
+      id + "@workspace.geminesis.invalid",
+      "",
+    ]);
+    const orgId = await addOrg(q, id, profile);
+    await q(
+      "INSERT INTO geminios.sessions VALUES($1,$2,now()+interval '365 days')",
+      [hash(value), id],
+    );
+    return orgId;
+  });
+  res.cookie(cookieName, value, cookieOptions);
+  return { id: orgId, ...profile };
+}
+
+export async function account(req, res, next) {
+  const user = await browserAccount(req);
+  if (!user) throw httpError(401, "Recarregue a página para abrir seu espaço.");
   req.user = user;
   next();
 }
