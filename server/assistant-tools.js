@@ -9,6 +9,7 @@ import {
 import { countVisits, listVisits, overview } from "./visits.js";
 import {
   clinicalSources,
+  audioExcerpt,
   guidance,
   patientSource,
   sourcePage,
@@ -127,7 +128,7 @@ const definitions = {
     }),
   ],
   aprovar_consulta: [
-    "Prepare a aprovação do rascunho já salvo de uma consulta específica só se o usuário pedir. Use visitId obtido de consultas ou contexto autorizado. Se houver mais de uma candidata e não houver critério claro, peça esclarecimento. Depois da confirmação pode anexar PDF, imagem, áudio integral ou transcrição.",
+    "Prepare a aprovação do rascunho já salvo de uma consulta específica só se o usuário pedir. Use visitId obtido de consultas ou contexto autorizado. Se houver mais de uma candidata e não houver critério claro, peça esclarecimento. Depois da confirmação pode anexar PDF, imagem, áudio integral ou transcrição. Se pedirem vários arquivos, inclua todos em arquivos.",
     z.object({
       visitId: uuid,
       arquivos: z
@@ -143,6 +144,10 @@ const definitions = {
       formatos: z.array(z.enum(fileKinds)).min(1).max(5),
       intervalo: clipInput.optional(),
     }),
+  ],
+  recortar_audio: [
+    "Crie um arquivo WAV com apenas a fala pedida. Use em solicitações de recorte e para ouvir só uma fala. Localize o segmentId em ler_consulta ou historico, ou use o tempo explícito do usuário. Informe intervalo.trecho para usar os tempos registrados da fala.",
+    z.object({ visitId: uuid, intervalo: clipInput.optional() }),
   ],
   editar_anamnese: [
     "Prepare correção de uma seção de rascunho apenas quando solicitada e com texto informado pelo usuário ou claramente apoiado no trecho indicado. Não crie condutas ou diagnósticos. IDs de evidência são opcionais e devem vir das ferramentas da mesma consulta.",
@@ -223,7 +228,11 @@ async function recentAttended(orgId, userId, count, scoped) {
   return rows.map(visitSource);
 }
 
-export async function runTool(name, input, { org, user, scoped }) {
+export async function runTool(
+  name,
+  input,
+  { org, user, scoped, approvalFiles = [], clipQuestion, includeFullAudio },
+) {
   if (!Object.hasOwn(definitions, name))
     throw httpError(422, "Ferramenta desconhecida.");
   const a = definitions[name][1].parse(input);
@@ -467,7 +476,11 @@ export async function runTool(name, input, { org, user, scoped }) {
     }
     case "aprovar_consulta": {
       const record = await scopedVisit(org, a.visitId, scoped);
-      return { action: proposeApproval(record, a.arquivos) };
+      return {
+        action: proposeApproval(record, [
+          ...new Set([...(a.arquivos ?? ["pdf"]), ...approvalFiles]),
+        ]),
+      };
     }
     case "editar_anamnese": {
       const record = await scopedVisit(org, a.visitId, scoped);
@@ -479,15 +492,29 @@ export async function runTool(name, input, { org, user, scoped }) {
       const record = await scopedVisit(org, a.visitId, scoped);
       return { action: proposeVoiceChange(record, a.segmentId, a.role) };
     }
+    case "recortar_audio":
     case "arquivos_consulta": {
       const record = await scopedVisit(org, a.visitId, scoped);
       const attachments = [],
         errors = [];
-      for (const kind of new Set(a.formatos)) {
+      const formats = new Set(a.formatos ?? ["recorte"]);
+      if (clipQuestion && formats.has("audio")) {
+        formats.add("recorte");
+        if (!includeFullAudio) formats.delete("audio");
+      }
+      for (const kind of formats) {
         try {
-          if (kind === "recorte" && !a.intervalo)
-            throw httpError(422, "Indique a fala ou o intervalo do áudio.");
-          attachments.push(visitAttachment(record, kind, a.intervalo));
+          const interval =
+            kind === "recorte"
+              ? (a.intervalo ??
+                (clipQuestion && audioExcerpt(record, clipQuestion)))
+              : undefined;
+          if (kind === "recorte" && !interval)
+            throw httpError(
+              422,
+              "Indique a fala específica ou o início e o fim do recorte. Consulte ler_consulta para localizar o segmentId.",
+            );
+          attachments.push(visitAttachment(record, kind, interval));
         } catch (error) {
           if (!error.status) throw error;
           errors.push(error.message);

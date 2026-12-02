@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { audioExcerpt } from "../server/chat.js";
 import {
   clipBounds,
   visitAttachment,
@@ -96,4 +97,23 @@ test("converts supported attachments to model inputs without exposing a file URL
     prepareAssistantUploads({}, [upload("invalido.pdf", "<html>")]),
     { status: 422 },
   );
+});
+
+test("specific audio requests resolve real timestamps, while ambiguous matches stay unresolved", () => {
+  assert.deepEqual(
+    audioExcerpt(record, "Traga só o áudio da fala sobre dipirona e urticária"),
+    { trecho: 4 },
+  );
+  assert.deepEqual(audioExcerpt(record, "Recorte de 0:21 a 0:28"), {
+    inicio: 21,
+    fim: 28,
+  });
+  const ambiguous = {
+    ...record,
+    transcript: [
+      record.transcript[4],
+      { ...record.transcript[4], id: 99, start: 1, end: 3 },
+    ],
+  };
+  assert.equal(audioExcerpt(ambiguous, "Recorte o áudio sobre dipirona"), null);
 });

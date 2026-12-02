@@ -152,6 +152,38 @@ export async function clinicalSources(org, scoped, question, semantic = false) {
   return chosen;
 }
 
+const audioWords = new Set(
+  "recorte recortar audio arquivo trecho aquela essa este falou fala ouca ouvir escutar gravacao consulta quero mande reproduza exata somente apenas inteiro disponivel demonstrativa menciona relata sobre exatamente relato mencionou".split(
+    " ",
+  ),
+);
+export function audioExcerpt(record, request) {
+  const raw = normalize(request);
+  const times = [...raw.matchAll(/\b(\d{1,3}):(\d{2})(?::(\d{2}))?\b/g)];
+  if (times.length === 2) {
+    const seconds = ([, first, second, third]) =>
+      third
+        ? Number(first) * 3600 + Number(second) * 60 + Number(third)
+        : Number(first) * 60 + Number(second);
+    return { inicio: seconds(times[0]), fim: seconds(times[1]) };
+  }
+  const terms = words(request).filter((word) => !audioWords.has(word));
+  const ranked = clinicalSegments(
+    record.transcript ?? [],
+    record.excludedSegments,
+  )
+    .flatMap((part) => {
+      if (!Number.isFinite(part.start) || !Number.isFinite(part.end)) return [];
+      const tokens = new Set(words(part.text));
+      const score = terms.filter((term) => tokens.has(term)).length;
+      return score ? [{ id: part.id, score }] : [];
+    })
+    .sort((a, b) => b.score - a.score);
+  if (ranked[0] && (!ranked[1] || ranked[0].score > ranked[1].score))
+    return { trecho: ranked[0].id };
+  return null;
+}
+
 export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
   const row = await visit(orgId, id);
   if (scoped && row.patientId !== scoped)
