@@ -171,14 +171,18 @@ export async function ask(org, user, params) {
       }),
     },
   ];
-  const sources = [];
+  const sources = guidance.map((item, index) => reference(item, index + 1));
+  const orientation =
+    instructions +
+    "\nAjuda oficial da plataforma. Ao orientar sobre uma tela, cite o número correspondente.\n" +
+    sources.map((s) => s.citation + ". " + s.excerpt).join("\n");
   try {
     for (let round = 0; round < 10; round++) {
       const result = await assistantTurn(
         org,
         input,
         assistantTools,
-        instructions,
+        orientation,
       );
       if (result.status !== "completed" || !Array.isArray(result.output))
         throw httpError(502, "A OpenAI retornou uma resposta incompleta.");

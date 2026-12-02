@@ -2246,3 +2246,9 @@ th svg {
     min-width: 0;
   }
 }
+
+.patient-row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

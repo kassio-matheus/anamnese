@@ -214,13 +214,25 @@ export function Patients({ call, go }) {
                 {visible.map((item) => (
                   <TableRow key={item.id}>
                     <TableCell>
-                      <button
-                        className="cell-button patient-cell"
-                        onClick={() => go("/pacientes/" + item.id)}
-                      >
-                        <Avatar name={item.name} />
-                        <strong>{item.name}</strong>
-                      </button>
+                      <div className="patient-row-name">
+                        <button
+                          className="icon-button patient-start"
+                          title={"Iniciar consulta com " + item.name}
+                          aria-label={"Iniciar consulta com " + item.name}
+                          onClick={() =>
+                            go("/consultas/nova?paciente=" + item.id)
+                          }
+                        >
+                          <Mic size={17} />
+                        </button>
+                        <button
+                          className="cell-button patient-cell"
+                          onClick={() => go("/pacientes/" + item.id)}
+                        >
+                          <Avatar name={item.name} />
+                          <strong>{item.name}</strong>
+                        </button>
+                      </div>
                     </TableCell>
                     <TableCell>
                       {date(item.birthDate)}
@@ -233,16 +245,6 @@ export function Patients({ call, go }) {
                     <TableCell>{item.email || "—"}</TableCell>
                     <TableCell>{item.phone || "—"}</TableCell>
                     <TableCell>
-                      <button
-                        className="icon-button patient-start"
-                        title={"Iniciar consulta com " + item.name}
-                        aria-label={"Iniciar consulta com " + item.name}
-                        onClick={() =>
-                          go("/consultas/nova?paciente=" + item.id)
-                        }
-                      >
-                        <Mic size={17} />
-                      </button>
                       <button
                         className="icon-button"
                         onClick={() => go("/pacientes/" + item.id)}

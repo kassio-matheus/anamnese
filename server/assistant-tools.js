@@ -11,6 +11,7 @@ import {
   clinicalSources,
   guidance,
   patientSource,
+  sourcePage,
   visitSources,
 } from "./chat.js";
 import {
@@ -62,7 +63,11 @@ const definitions = {
   ],
   cadastro: [
     "Leia todo o cadastro de um paciente, inclusive campos personalizados.",
-    z.object({ patientId: uuid }),
+    z.object({
+      patientId: uuid,
+      termos: term,
+      offset: z.number().int().min(0).max(200000).default(0),
+    }),
   ],
   consultas: [
     "Liste consultas em ordem de data, pesquise pelo título ou nome e filtre pelo paciente e status.",
@@ -203,9 +208,11 @@ export async function runTool(name, input, { org, user, scoped }) {
         ),
       };
     case "cadastro":
-      return {
-        items: [patientSource(await detailedPatient(org.id, patientId))],
-      };
+      return sourcePage(
+        [patientSource(await detailedPatient(org.id, patientId))],
+        a.offset,
+        a.termos,
+      );
     case "consultas": {
       const page = await listVisits(org.id, { ...a, patientId });
       return { items: page.items.map(visitSource), next: page.next };
@@ -220,18 +227,24 @@ export async function runTool(name, input, { org, user, scoped }) {
         [org.id, a.q || "", a.cursor || "", a.limit + 1],
       );
       return {
-        items: rows
-          .slice(0, a.limit)
-          .map((m) => ({
-            target: "/configuracoes",
-            kind: "Equipe",
-            body: [m.name, m.email, m.role].join(" · "),
-          })),
+        items: rows.slice(0, a.limit).map((m) => ({
+          target: "/configuracoes",
+          kind: "Equipe",
+          body: [m.name, m.email, m.role].join(" · "),
+        })),
         next: rows.length > a.limit ? rows[a.limit - 1].email : null,
       };
     }
     case "espaco": {
       if (a.recurso === "ajuda") return { items: guidance };
+      if (a.recurso === "campos")
+        return {
+          items: (await fieldsFor(org.id)).map((f) => ({
+            kind: "Campo personalizado",
+            target: "/configuracoes",
+            body: JSON.stringify(f),
+          })),
+        };
       if (a.recurso === "atividade" && scoped)
         return {
           items: [],
@@ -241,18 +254,16 @@ export async function runTool(name, input, { org, user, scoped }) {
       const data =
         a.recurso === "atividade"
           ? await overview(org)
-          : a.recurso === "campos"
-            ? await fieldsFor(org.id)
-            : {
-                nome: org.name,
-                tipo: org.kind,
-                ...org.details,
-                modelo: org.ai_model,
-                iaConectada: hasAI(org),
-                profissional: user.name,
-                email: user.email,
-                papel: org.role,
-              };
+          : {
+              nome: org.name,
+              tipo: org.kind,
+              cadastroOrganizacao: org.details,
+              modelo: org.ai_model,
+              iaConectada: hasAI(org),
+              profissional: user.name,
+              email: user.email,
+              papel: org.role,
+            };
       return {
         items: [
           {
@@ -278,13 +289,11 @@ export async function runTool(name, input, { org, user, scoped }) {
         ],
       );
       return {
-        items: rows
-          .slice(0, a.limit)
-          .map((r) => ({
-            target: "/",
-            kind: "Espaço",
-            body: [r.name, r.kind, r.role].join(" · "),
-          })),
+        items: rows.slice(0, a.limit).map((r) => ({
+          target: "/",
+          kind: "Espaço",
+          body: [r.name, r.kind, r.role].join(" · "),
+        })),
         next: rows.length > a.limit ? rows[a.limit - 1].id : null,
       };
     }

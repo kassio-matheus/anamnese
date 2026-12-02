@@ -21,12 +21,12 @@ export const guidance = [
   {
     kind: "Ajuda",
     target: "/consultas/nova",
-    body: "Nova consulta: selecione um paciente, confirme a autorização, grave ou envie áudio e revise o questionário. Após a aprovação, exporte o PDF na consulta.",
+    body: "Nova consulta: selecione um paciente, confirme a autorização, grave ou envie áudio e revise o questionário.",
   },
   {
     kind: "Ajuda",
     target: "/pacientes",
-    body: "Pacientes: busque e cadastre pacientes, abra o histórico e edite informações. Campos personalizados podem ser definidos nas configurações.",
+    body: "Pacientes: use o microfone ao lado do nome para iniciar uma consulta. Abra o cadastro para ver idade, contatos e histórico. Campos personalizados podem ser definidos nas configurações.",
   },
   {
     kind: "Ajuda",
@@ -36,7 +36,7 @@ export const guidance = [
   {
     kind: "Ajuda",
     target: "/consultas",
-    body: "Consultas: pesquise pelo título, filtre por paciente e status e revise ou aprove a anamnese. A aba de questionário mostra as respostas extraídas e os trechos de origem.",
+    body: "Consultas: pesquise pelo título, filtre por paciente e status e revise ou aprove a anamnese. Após aprovar, use Visualizar PDF ou Baixar PDF na consulta ou no histórico. A aba Questionário mostra respostas e trechos de origem. Excluir consulta pede confirmação e apaga áudio, transcrição, anamnese e PDF.",
   },
 ];
 function cosine(a, b) {
@@ -191,10 +191,22 @@ export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
       body: (row.speakers[s.speaker] || s.speaker) + " — " + s.text,
     })),
   ];
+  return sourcePage(sources, offset, term);
+}
+
+// Long plain-text transcripts and custom profiles can exceed a model excerpt.
+export function sourcePage(sources, offset = 0, term = "") {
+  const segments = sources.flatMap((source) => {
+    if (source.body.length <= 2400) return [source];
+    const chunks = [];
+    for (let i = 0; i < source.body.length; i += 2200)
+      chunks.push({ ...source, body: source.body.slice(i, i + 2400) });
+    return chunks;
+  });
   const terms = words(term);
   const filtered = terms.length
-    ? sources.filter((s) => terms.some((w) => normalize(s.body).includes(w)))
-    : sources;
+    ? segments.filter((s) => terms.some((w) => normalize(s.body).includes(w)))
+    : segments;
   return {
     items: filtered.slice(offset, offset + 18),
     next: offset + 18 < filtered.length ? offset + 18 : null,
