@@ -22,7 +22,7 @@ export const summaryColumns =
 
 export async function listVisits(
   orgId,
-  { patientId, status, q, cursor, limit = 20 } = {},
+  { patientId, status, q, cursor, limit = 20, from, to, createdBy } = {},
 ) {
   let boundary = [];
   if (cursor) {
@@ -43,6 +43,8 @@ export async function listVisits(
   const bind = (value) => "$" + values.push(value);
   if (patientId) conditions.push("v.patient_id=" + bind(patientId));
   if (status) conditions.push("v.status=" + bind(status));
+  if (createdBy) conditions.push("v.created_by=" + bind(createdBy));
+  conditions.push(...visitPeriod(from, to, bind));
   if (q) {
     const term = bind("%" + q.replace(/[\\%_]/g, "\\$&") + "%");
     conditions.push(`(v.title ILIKE ${term} OR v.patient_name ILIKE ${term})`);
@@ -84,6 +86,36 @@ export async function listVisits(
           JSON.stringify([items.at(-1).boundary, items.at(-1).id]),
         ).toString("base64url")
       : null,
+  };
+}
+
+function visitPeriod(from, to, bind) {
+  if (from && to && from > to)
+    throw httpError(422, "A data inicial deve ser anterior à final.");
+  return [
+    from &&
+      `v.created_at >= (${bind(from)}::date::timestamp AT TIME ZONE 'America/Maceio')`,
+    to &&
+      `v.created_at < ((${bind(to)}::date + 1)::timestamp AT TIME ZONE 'America/Maceio')`,
+  ].filter(Boolean);
+}
+
+export async function countVisits(
+  orgId,
+  { patientId, from, to, createdBy } = {},
+) {
+  const values = [orgId];
+  const bind = (value) => "$" + values.push(value);
+  const conditions = ["v.org_id=$1", ...visitPeriod(from, to, bind)];
+  if (patientId) conditions.push("v.patient_id=" + bind(patientId));
+  if (createdBy) conditions.push("v.created_by=" + bind(createdBy));
+  const { rows } = await query(
+    `SELECT status,count(*)::int AS count FROM geminios.visits v WHERE ${conditions.join(" AND ")} GROUP BY status`,
+    values,
+  );
+  return {
+    total: rows.reduce((sum, row) => sum + row.count, 0),
+    status: Object.fromEntries(rows.map((row) => [row.status, row.count])),
   };
 }
 

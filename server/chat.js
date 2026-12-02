@@ -120,9 +120,11 @@ export async function clinicalSources(org, scoped, question, semantic = false) {
   ];
   const ranked = candidates
     .map((r) => {
+      const segmentId = /^segment-(\d+)$/.exec(r.source_id)?.[1];
       const body = normalize(r.body);
       return {
         ...r,
+        segmentId: segmentId == null ? undefined : Number(segmentId),
         score:
           terms.filter((term) => body.includes(term)).length * 0.2 +
           Math.max(0, cosine(r.embedding, vector)),
@@ -175,6 +177,7 @@ export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
         ...base,
         kind: label + " · Anamnese",
         body: title + " — " + note[id].text,
+        segmentId: note[id].evidence?.[0],
         starts_at: transcript.find((s) => s.id === note[id].evidence?.[0])
           ?.start,
       })),
@@ -187,6 +190,7 @@ export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
           (intakeQuestions.find(([id]) => id === entry.id)?.[2] || entry.id) +
           " — " +
           entry.text,
+        segmentId: entry.evidence?.[0],
         starts_at: transcript.find((s) => s.id === entry.evidence?.[0])?.start,
       })),
     ...transcriptSources(
@@ -197,6 +201,8 @@ export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
       ...base,
       kind: label + " · Transcrição",
       starts_at: source.start,
+      ends_at: source.end,
+      segmentId: source.segmentId,
       body: source.body,
     })),
   ];

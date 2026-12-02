@@ -6,7 +6,7 @@ import {
   fieldsFor,
   profileLabels,
 } from "./patient-details.js";
-import { listVisits, overview, visit } from "./visits.js";
+import { countVisits, listVisits, overview } from "./visits.js";
 import {
   clinicalSources,
   guidance,
@@ -22,6 +22,15 @@ import {
   string,
   uuid,
 } from "./inputs.js";
+import { fileKinds, clipInput, visitAttachment } from "./visit-files.js";
+import {
+  scopedVisit,
+  proposeApproval,
+  proposeNoteChange,
+  proposeVoiceChange,
+  noteChangeInput,
+  voiceChangeInput,
+} from "./assistant-actions.js";
 import { hasAI } from "./ai.js";
 import { httpError } from "./security.js";
 
@@ -31,6 +40,17 @@ const paging = { limit, cursor: z.string().max(4096).optional() };
 const status = z
   .enum(["approved", "draft", "failed", "processing", "queued"])
   .optional();
+const visitFilters = {
+  patientId: uuid.optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  somenteMinhas: z.boolean().optional(),
+};
+export const historyExportInput = z.object({
+  ...visitFilters,
+  status,
+  q: term,
+});
 const changeFields = z.object({
   name: term,
   birthDate: term,
@@ -71,7 +91,7 @@ const definitions = {
   ],
   consultas: [
     "Liste consultas em ordem de data, pesquise pelo título ou nome e filtre pelo paciente e status.",
-    z.object({ patientId: uuid.optional(), status, q: term, ...paging }),
+    z.object({ ...visitFilters, status, q: term, ...paging }),
   ],
   historico: [
     "Pesquise fontes aprovadas em todo o histórico. Com paciente identificado use o patientId. Para rascunhos ou mais trechos use consultas e ler_consulta.",
@@ -105,6 +125,48 @@ const definitions = {
       visitId: uuid.optional(),
       patientId: uuid.optional(),
     }),
+  ],
+  aprovar_consulta: [
+    "Prepare a aprovação do rascunho já salvo de uma consulta específica só se o usuário pedir. Use visitId obtido de consultas ou contexto autorizado. Se houver mais de uma candidata e não houver critério claro, peça esclarecimento. Depois da confirmação pode anexar PDF, imagem, áudio integral ou transcrição.",
+    z.object({
+      visitId: uuid,
+      arquivos: z
+        .array(z.enum(["pdf", "imagem", "audio", "transcricao"]))
+        .max(4)
+        .optional(),
+    }),
+  ],
+  arquivos_consulta: [
+    "Entregue PDF aprovado, imagem PNG do resumo, áudio integral, recorte tocável ou transcrição clínica TXT da consulta. Para recorte de uma fala busque ler_consulta ou historico para obter segmentId e use intervalo.trecho. Para tempo explícito use inicio/fim em segundos, até 90 s. Nunca invente intervalo ou ID. Use o mesmo visitId na origem e no arquivo. Uma chamada pode trazer vários formatos.",
+    z.object({
+      visitId: uuid,
+      formatos: z.array(z.enum(fileKinds)).min(1).max(5),
+      intervalo: clipInput.optional(),
+    }),
+  ],
+  editar_anamnese: [
+    "Prepare correção de uma seção de rascunho apenas quando solicitada e com texto informado pelo usuário ou claramente apoiado no trecho indicado. Não crie condutas ou diagnósticos. IDs de evidência são opcionais e devem vir das ferramentas da mesma consulta.",
+    noteChangeInput.omit({ revision: true }).extend({ visitId: uuid }),
+  ],
+  corrigir_voz: [
+    "Prepare a atribuição de uma fala da consulta ao papel informado pelo usuário. Use o segmentId real de ler_consulta, jamais a posição visual ou a numeração da citação.",
+    voiceChangeInput.omit({ revision: true }).extend({ visitId: uuid }),
+  ],
+  criar_consulta_texto: [
+    "Prepare consulta de um paciente a partir de uma transcrição fornecida pelo usuário. Preserve a transcrição e peça confirmação de consentimento na nova proposta. Nunca invente conversa nem converta resumo ou anexo em transcrição sem pedido explícito.",
+    z.object({
+      patientId: uuid,
+      titulo: string(),
+      transcricao: string(120000),
+    }),
+  ],
+  contar_consultas: [
+    "Conte consultas reais agrupadas por situação, com período inclusivo AAAA-MM-DD, paciente ou somenteMinhas. Use para perguntas de quantidade.",
+    z.object(visitFilters),
+  ],
+  exportar_consultas: [
+    "Entregue CSV do histórico, com filtros opcionais por paciente, período, situação ou título. Para prontuário em PDF use arquivos_consulta.",
+    historyExportInput,
   ],
   buscar_campos: [
     "Encontre pacientes por um valor em dados complementares como profissão, convênio ou campo personalizado.",
@@ -206,7 +268,11 @@ export async function runTool(name, input, { org, user, scoped }) {
         a.termos,
       );
     case "consultas": {
-      const page = await listVisits(org.id, { ...a, patientId });
+      const page = await listVisits(org.id, {
+        ...a,
+        patientId,
+        createdBy: a.somenteMinhas ? user.id : undefined,
+      });
       return { items: page.items.map(visitSource), next: page.next };
     }
     case "historico":
@@ -373,9 +439,7 @@ export async function runTool(name, input, { org, user, scoped }) {
           ],
         };
       }
-      const record = await visit(org.id, uuid.parse(a.visitId));
-      if (scoped && record.patientId !== scoped)
-        throw httpError(404, "Consulta não encontrada para este paciente.");
+      const record = await scopedVisit(org, uuid.parse(a.visitId), scoped);
       const del = a.acao === "excluir";
       if (!del && record.status !== "failed")
         throw httpError(
@@ -399,6 +463,103 @@ export async function runTool(name, input, { org, user, scoped }) {
           method: del ? "DELETE" : "POST",
           path: "/visits/" + record.id + (del ? "" : "/retry"),
         },
+      };
+    }
+    case "aprovar_consulta": {
+      const record = await scopedVisit(org, a.visitId, scoped);
+      return { action: proposeApproval(record, a.arquivos) };
+    }
+    case "editar_anamnese": {
+      const record = await scopedVisit(org, a.visitId, scoped);
+      return {
+        action: proposeNoteChange(record, a.section, a.text, a.evidence),
+      };
+    }
+    case "corrigir_voz": {
+      const record = await scopedVisit(org, a.visitId, scoped);
+      return { action: proposeVoiceChange(record, a.segmentId, a.role) };
+    }
+    case "arquivos_consulta": {
+      const record = await scopedVisit(org, a.visitId, scoped);
+      const attachments = [],
+        errors = [];
+      for (const kind of new Set(a.formatos)) {
+        try {
+          if (kind === "recorte" && !a.intervalo)
+            throw httpError(422, "Indique a fala ou o intervalo do áudio.");
+          attachments.push(visitAttachment(record, kind, a.intervalo));
+        } catch (error) {
+          if (!error.status) throw error;
+          errors.push(error.message);
+        }
+      }
+      return { items: [visitSource(record)], attachments, errors };
+    }
+    case "criar_consulta_texto": {
+      const record = await detailedPatient(org.id, patientId);
+      return {
+        action: {
+          kind: "consultation",
+          title: "Criar consulta · " + a.titulo,
+          detail: "Paciente: " + record.name,
+          preview: [{ label: "Transcrição fornecida", text: a.transcricao }],
+          method: "POST",
+          path: "/visits",
+          data: {
+            patientId,
+            title: a.titulo,
+            mode: "manual",
+            transcript: a.transcricao,
+          },
+          consent: true,
+        },
+      };
+    }
+    case "contar_consultas": {
+      const data = await countVisits(org.id, {
+        ...a,
+        patientId,
+        createdBy: a.somenteMinhas ? user.id : undefined,
+      });
+      return {
+        items: [
+          {
+            kind: "Contagem de consultas",
+            target: patientId ? "/pacientes/" + patientId : "/consultas",
+            body: JSON.stringify(data),
+          },
+        ],
+      };
+    }
+    case "exportar_consultas": {
+      const filters = { ...a, patientId };
+      const expected = await listVisits(org.id, {
+        ...filters,
+        limit: 100,
+        createdBy: a.somenteMinhas ? user.id : undefined,
+      });
+      if (!expected.items.length)
+        return {
+          items: [],
+          message: "Nenhuma consulta corresponde aos filtros.",
+        };
+      const params = new URLSearchParams(
+        Object.entries(filters).filter(([, value]) => value != null),
+      );
+      return {
+        attachments: [
+          {
+            type: "csv",
+            title: "Histórico de consultas em CSV",
+            description: expected.next
+              ? "Primeiras 100 consultas. Use um período menor para exportar o restante."
+              : expected.items.length + " consultas",
+            path: "/visit-history.csv?" + params,
+            patientId,
+          },
+        ],
+        totalExported: expected.items.length,
+        limited: Boolean(expected.next),
       };
     }
     case "preparar_campo": {

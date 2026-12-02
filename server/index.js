@@ -49,6 +49,27 @@ import {
 } from "./clinical.js";
 import { prepareChatAudio } from "./chat-audio.js";
 import { ask } from "./assistant.js";
+import { historyExportInput } from "./assistant-tools.js";
+import {
+  approveSaved,
+  approveSavedInput,
+  changeNote,
+  changeVoice,
+  noteChangeInput,
+  voiceChangeInput,
+} from "./assistant-actions.js";
+import {
+  audioClip,
+  audioExtension,
+  clinicalText,
+  summaryImage,
+  visitAudio,
+  visitsCSV,
+} from "./visit-files.js";
+import {
+  assistantUploadLimit,
+  prepareAssistantUploads,
+} from "./assistant-uploads.js";
 
 const app = express();
 const prod = process.env.NODE_ENV === "production";
@@ -95,7 +116,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.4.4" });
+  res.json({ status: "ok", version: "0.5.0" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -431,6 +452,106 @@ org.post("/visits/:visitId/approve", async (req, res) =>
     ),
   ),
 );
+org.post("/visits/:visitId/approve-saved", writeThrottle, async (req, res) => {
+  res.json(
+    await approveSaved(
+      req.org,
+      req.user,
+      visitId(req),
+      approveSavedInput.parse(req.body),
+    ),
+  );
+});
+org.patch("/visits/:visitId/note-section", writeThrottle, async (req, res) => {
+  res.json(
+    await changeNote(
+      req.org,
+      req.user,
+      visitId(req),
+      noteChangeInput.parse(req.body),
+    ),
+  );
+});
+org.patch(
+  "/visits/:visitId/speaker-segment",
+  writeThrottle,
+  async (req, res) => {
+    res.json(
+      await changeVoice(
+        req.org,
+        req.user,
+        visitId(req),
+        voiceChangeInput.parse(req.body),
+      ),
+    );
+  },
+);
+
+const downloadThrottle = throttle(60000, 60);
+function sendVisitFile(res, mime, filename, data, inline = false) {
+  res
+    .set({
+      "Content-Type": mime,
+      "Content-Disposition":
+        (inline ? "inline" : "attachment") + '; filename="' + filename + '"',
+      "Cache-Control": "private, no-store",
+    })
+    .send(data);
+}
+org.get(
+  "/visits/:visitId/files/:format",
+  downloadThrottle,
+  async (req, res) => {
+    const format = z
+      .enum(["imagem", "recorte", "transcricao"])
+      .parse(req.params.format);
+    const record = await visit(req.org.id, visitId(req));
+    const inline = req.query.download !== "1";
+    if (format === "imagem")
+      return sendVisitFile(
+        res,
+        "image/png",
+        "resumo-" + record.id + ".png",
+        await summaryImage(record),
+        inline,
+      );
+    if (format === "transcricao")
+      return sendVisitFile(
+        res,
+        "text/plain; charset=utf-8",
+        "transcricao-" + record.id + ".txt",
+        clinicalText(record),
+        inline,
+      );
+    const interval = z
+      .object({ inicio: z.coerce.number(), fim: z.coerce.number() })
+      .parse(req.query);
+    sendVisitFile(
+      res,
+      "audio/wav",
+      "recorte-" + record.id + ".wav",
+      await audioClip(record, interval),
+      inline,
+    );
+  },
+);
+org.get("/visit-history.csv", downloadThrottle, async (req, res) => {
+  const filters = historyExportInput
+    .extend({ somenteMinhas: z.enum(["true", "false"]).optional() })
+    .parse(req.query);
+  if (filters.patientId) await patient(req.org.id, filters.patientId);
+  const { items } = await listVisits(req.org.id, {
+    ...filters,
+    createdBy: filters.somenteMinhas === "true" ? req.user.id : undefined,
+    limit: 100,
+  });
+  sendVisitFile(
+    res,
+    "text/csv; charset=utf-8",
+    "consultas-geminesis.csv",
+    visitsCSV(items),
+  );
+});
 org.get("/visits/:visitId/pdf", async (req, res) => {
   const id = visitId(req);
   const data = await downloadPDF(req.org, req.user, id);
@@ -447,16 +568,18 @@ org.get("/visits/:visitId/pdf", async (req, res) => {
 org.get("/visits/:visitId/audio", async (req, res) => {
   const id = visitId(req);
   const record = await visit(req.org.id, id);
-  if (!record.hasAudio) throw httpError(404, "Esta consulta não tem áudio.");
-  if (record.mode === "demo")
-    return res.sendFile(join(root, "server", "demo-audio.wav"));
-  const {
-    rows: [file],
-  } = await query("SELECT mime,data FROM geminios.audio WHERE visit_id=$1", [
-    id,
-  ]);
+  const file = await visitAudio(record);
   const size = file.data.length;
   res.set({ "Content-Type": file.mime, "Accept-Ranges": "bytes" });
+  if (req.query.download === "1")
+    res.set(
+      "Content-Disposition",
+      'attachment; filename="audio-' +
+        id +
+        "." +
+        audioExtension(file.mime) +
+        '"',
+    );
   const range = req.get("Range");
   if (!range) return res.set("Content-Length", String(size)).end(file.data);
   const match = range.match(/^bytes=(\d*)-(\d*)$/);
@@ -519,24 +642,74 @@ org.post(
     }
   },
 );
-org.post("/chat", throttle(60000, 18), async (req, res) => {
-  const input = z
-    .object({
-      question: string(1200),
-      page: z.string().max(250).optional(),
-      patientId: uuid.optional(),
-      history: z
-        .array(
-          z.object({
-            question: string(1200),
-            answer: z.string().max(4000).optional(),
-          }),
-        )
-        .max(6)
-        .default([]),
-    })
-    .parse(req.body);
-  res.json(await ask(req.org, req.user, input));
+const chatUpload = multer({
+  limits: {
+    files: 3,
+    fileSize: assistantUploadLimit,
+    fields: 1,
+    fieldSize: 120000,
+    parts: 6,
+  },
+}).array("attachments", 3);
+const chatInput = z.object({
+  question: string(1200),
+  page: z.string().max(250).optional(),
+  patientId: uuid.optional(),
+  history: z
+    .array(
+      z.object({
+        question: string(1200),
+        answer: z.string().max(4000).optional(),
+        references: z
+          .array(
+            z.object({
+              patientId: uuid.optional(),
+              visitId: uuid.optional(),
+              segmentId: z.number().int().nonnegative().optional(),
+            }),
+          )
+          .max(8)
+          .optional(),
+      }),
+    )
+    .max(6)
+    .default([]),
+});
+org.post("/chat", throttle(60000, 18), chatUpload, async (req, res) => {
+  const files = req.files ?? [];
+  let body = req.body;
+  if (req.is("multipart/form-data")) {
+    try {
+      body = JSON.parse(body.payload);
+    } catch {
+      throw httpError(422, "Não foi possível ler a mensagem com anexos.");
+    }
+  }
+  const input = chatInput.parse(body);
+  if (files.length && !hasAI(req.org))
+    throw httpError(
+      409,
+      "Conecte a OpenAI em Configurações para analisar os anexos.",
+    );
+  const controller = new AbortController();
+  const close = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.once("close", close);
+  try {
+    const uploads = await prepareAssistantUploads(
+      req.org,
+      files,
+      validateAudio,
+      controller.signal,
+    );
+    const result = await ask(req.org, req.user, { ...input, uploads });
+    if (!controller.signal.aborted) res.json(result);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  } finally {
+    res.off("close", close);
+  }
 });
 
 app.use("/api", (req, res) =>
@@ -554,9 +727,11 @@ app.use((error, req, res, next) => {
   }
   if (error instanceof multer.MulterError)
     return res.status(413).json({
-      error: req.path.endsWith("/chat/audio")
-        ? "A gravação excede 5 MB ou o envio não é válido. Grave uma pergunta mais curta."
-        : "O anexo excede o limite de 24 MB ou o formato do envio é inválido.",
+      error: req.path.endsWith("/chat")
+        ? "Envie até três anexos de no máximo 5 MB cada."
+        : req.path.endsWith("/chat/audio")
+          ? "A gravação excede 5 MB ou o envio não é válido. Grave uma pergunta mais curta."
+          : "O anexo excede o limite de 24 MB ou o formato do envio é inválido.",
     });
   if (error.status) {
     if (error.details)

@@ -2553,3 +2553,118 @@ label.check-field {
 .voice-sample-file small {
   overflow-wrap: anywhere;
 }
+
+.chat-files {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.chat-file {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  min-width: 0;
+}
+.chat-file-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chat-file-heading small {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.chat-file-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  background: #e6f3ec;
+  color: var(--green);
+}
+.chat-file img {
+  max-width: 100%;
+  max-height: 350px;
+  object-fit: contain;
+  object-position: left;
+  margin-top: 8px;
+  border-radius: 6px;
+}
+.chat-file audio {
+  width: 100%;
+  max-width: 400px;
+  height: 36px;
+  margin-top: 8px;
+}
+.chat-file-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 16px;
+  margin-top: 8px;
+}
+.chat-file-links a {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--green);
+}
+.chat-file-links a:hover {
+  text-decoration: underline;
+}
+.chat-action-preview {
+  margin: 7px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fafdfb;
+}
+.chat-action-preview summary {
+  cursor: pointer;
+  padding: 8px;
+  font-weight: 650;
+}
+.chat-action-preview > div {
+  display: grid;
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 0 8px;
+}
+.chat-action .check-field {
+  margin-bottom: 9px;
+}
+.pending-chat-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pending-chat-files > div {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--green);
+  background: #eef6f1;
+  font-size: 11px;
+}
+.pending-chat-files span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pending-chat-files .icon-button {
+  min-width: 22px;
+  min-height: 22px;
+}
+.message .pending-chat-files {
+  margin-top: 6px;
+}

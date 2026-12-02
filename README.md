@@ -11,11 +11,14 @@ MVP do Hack IA++ para gravar consultas, revisar um rascunho de anamnese com aces
 5. Abra o rascunho e use os marcadores para ouvir os trechos. A transcrição abre no recorte clínico. Use **Transcrição completa** para conferir as falas omitidas da anamnese e restaurar um trecho no rascunho. Selecione a voz ou o papel em cada fala para corrigir a atribuição. Os dados cadastrais extraídos exigem confirmação antes de serem gravados no Twenty.
 6. Aprove a anamnese para arquivar o PDF e disponibilizar as fontes revisadas no **Assistente**. O documento pode ser visualizado ou baixado na consulta e no histórico. O assistente consulta todo o espaço ou um paciente selecionado, recebe perguntas digitadas ou gravadas e orienta sobre os recursos da plataforma. O assistente também consulta cadastros recentes, atividade e transcrições ainda em revisão. Ele prepara alterações de cadastro, campos e consultas, que o usuário confere antes da execução. A consulta aprovada preenche os campos personalizados vazios selecionados na revisão.
 
+No **Assistente**, é possível aprovar um rascunho após conferir a prévia, corrigir a atribuição de uma fala, preparar uma consulta com transcrição e exportar arquivos. O chat pode apresentar PDF da anamnese aprovada, imagem PNG do resumo, áudio integral, recortes de até 90 segundos, transcrição clínica em TXT e histórico em CSV. Também aceita até três anexos para análise, com 5 MB por arquivo e 12 MB no total. Os anexos são enviados com a mensagem.
+
+
 O modo com vozes usa `gpt-4o-transcribe-diarize`, com segmentos e marcas de tempo. A OpenAI anunciou sua retirada para 26/02/2027. O modelo pode ser substituído por configuração do ambiente, desde que preserve o formato de segmentos esperado pela integração. O modo simples usa `gpt-transcribe`. O modelo de texto inicial é `gpt-4.1-mini`. A busca combina texto em português e, quando disponíveis, embeddings de `text-embedding-3-small`. Os áudios têm limite de 24 MB por consulta.
 
 ## Desenvolvimento local
 
-- Node.js 22.18 ou superior e PostgreSQL.
+- Node.js 22.18 ou superior e PostgreSQL. Para recortes de áudio locais, instale o FFmpeg ou indique o caminho em `FFMPEG_PATH`.
 - Uma instância Twenty e uma chave de API com acesso ao workspace de integração. Para instalar o esquema, o papel da chave precisa permitir alterar a configuração dos objetos.
 - Copie `.env.example` para `.env`. Defina `APP_ENCRYPTION_KEY` com `openssl rand -hex 32` e defina `APP_PUBLIC_URL` com o endereço público da aplicação.
 

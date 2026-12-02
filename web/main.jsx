@@ -227,6 +227,7 @@ function App() {
         <Chat
           key={base + (chat.id || "all")}
           call={call}
+          base={base}
           close={() => setChat(null)}
           go={go}
           selection={chat}
@@ -242,7 +243,11 @@ function App() {
               ["/", "/pacientes", "/consultas", "/configuracoes"].includes(
                 path,
               ) ||
-              path.startsWith("/pacientes/")
+              path.startsWith("/pacientes/") ||
+              (path.startsWith("/consultas/") &&
+                action.path.startsWith(
+                  path.replace("/consultas/", "/visits/") + "/",
+                ))
             )
               setDataVersion((v) => v + 1);
           }}

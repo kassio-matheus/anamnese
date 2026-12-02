@@ -1,6 +1,12 @@
 import { useChatAudio } from "./chat-audio";
 import { VoicePanel } from "./voice-panel";
-import { deletionWarning } from "./delete-visit";
+import {
+  attachmentAccept,
+  ChatAction,
+  ChatFiles,
+  ChatFilePicker,
+  PendingFiles,
+} from "./chat-files";
 import { Textarea } from "@/components/ui/textarea";
 import { PatientPicker } from "./pagination";
 import { centered, positionBox } from "./chat-position";
@@ -17,7 +23,15 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Button, date, ErrorBox, time } from "./shared";
 
-export function Chat({ call, close, go, selection, onMutation, conversation }) {
+export function Chat({
+  call,
+  base,
+  close,
+  go,
+  selection,
+  onMutation,
+  conversation,
+}) {
   const initial = conversation.current;
   const resume = !selection?.id || selection.id === initial?.patient?.id;
   const [patient, setPatient] = useState(
@@ -89,6 +103,7 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
     };
   }, [messages, patient, conversation]);
   const [input, setInput] = useState("");
+  const [files, setFiles] = useState([]);
   const [error, setError] = useState("");
   const voice = useChatAudio({
     call,
@@ -114,6 +129,7 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
     setBusy(false);
     setPatient(id);
     setMessages([]);
+    setFiles([]);
     setError("");
     setInput("");
   }
@@ -123,7 +139,7 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
       old.map((item, i) => (i === index ? { ...item, ...changes } : item)),
     );
   }
-  async function confirmAction(index, action) {
+  async function confirmAction(index, action, consent) {
     if (actionLock.current) return;
     actionLock.current = true;
     setBusy(true);
@@ -131,20 +147,44 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
     try {
       const saved = await call(action.path, {
         method: action.method,
-        data: action.data,
+        data:
+          action.consent && consent
+            ? { ...action.data, consent: "yes" }
+            : action.data,
       });
       const target =
-        action.path.startsWith("/patients") && saved?.id
+        action.target ||
+        (saved?.id &&
+        action.path.startsWith("/visits") &&
+        action.method !== "DELETE"
+          ? "/consultas/" + saved.id
+          : undefined) ||
+        (action.path.startsWith("/patients") && saved?.id
           ? "/pacientes/" + saved.id
           : action.path.startsWith("/visits/")
             ? action.method === "DELETE"
               ? "/consultas"
               : "/consultas/" + saved.id
-            : "/configuracoes";
+            : "/configuracoes");
       updateAction(index, {
         action: null,
-        answer: "Concluído. " + action.title,
-        sources: [{ kind: "Ver na plataforma", target, excerpt: action.title }],
+        answer:
+          action.kind === "approval"
+            ? "Anamnese aprovada."
+            : "Concluído. " + action.title,
+        attachments: action.attachmentsAfter ?? [],
+        sources: [
+          {
+            kind: "Ver na plataforma",
+            target,
+            excerpt: action.title,
+            visitId:
+              action.path.startsWith("/visits") && saved?.id
+                ? saved.id
+                : undefined,
+            patientId: saved?.patientId,
+          },
+        ],
       });
       onMutation(action);
     } catch (err) {
@@ -154,8 +194,43 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
       setBusy(false);
     }
   }
+  function addFiles(incoming) {
+    if (active.current || busy) return;
+    setError("");
+    const next = [...files];
+    const extensions = new Set(attachmentAccept.split(","));
+    for (const file of incoming) {
+      if (!extensions.has("." + file.name.split(".").at(-1).toLowerCase())) {
+        setError("Formato de anexo não aceito: " + file.name);
+        continue;
+      }
+      if (
+        file.size > 5 * 1024 * 1024 ||
+        next.length >= 3 ||
+        next.reduce((sum, item) => sum + item.size, 0) + file.size >
+          12 * 1024 * 1024
+      ) {
+        setError(
+          "Envie até três arquivos de 5 MB cada, com até 12 MB no total.",
+        );
+        break;
+      }
+      if (
+        file.size &&
+        !next.some(
+          (item) =>
+            item.name === file.name &&
+            item.size === file.size &&
+            item.lastModified === file.lastModified,
+        )
+      )
+        next.push(file);
+    }
+    setFiles(next);
+  }
   async function submit(question) {
-    const clean = question.trim();
+    const clean =
+      question.trim() || (files.length ? "Analise os arquivos anexados." : "");
     if (
       !clean ||
       clean.length > 1200 ||
@@ -177,6 +252,16 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
               reply?.role === "assistant"
                 ? reply.answer.slice(0, 4000)
                 : undefined,
+            references:
+              reply?.role === "assistant"
+                ? [...(reply.sources ?? []), ...(reply.attachments ?? [])]
+                    .slice(-8)
+                    .map(({ patientId, visitId, segmentId }) => ({
+                      patientId,
+                      visitId,
+                      segmentId,
+                    }))
+                : undefined,
           },
         ];
       })
@@ -191,27 +276,48 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
             }
           : item,
       ),
-      { role: "user", text: clean },
+      {
+        role: "user",
+        text: clean,
+        uploaded: files.map(({ name, size, lastModified }) => ({
+          name,
+          size,
+          lastModified,
+        })),
+      },
     ]);
     setInput("");
     voice.discard();
     setError("");
     setBusy(true);
     try {
+      const payload = {
+        question: clean,
+        page: location.pathname,
+        ...(patient ? { patientId: patient.id } : {}),
+        history,
+      };
+      let data = payload;
+      if (files.length) {
+        data = new FormData();
+        data.set("payload", JSON.stringify(payload));
+        for (const file of files) data.append("attachments", file);
+      }
       const result = await call("/chat", {
         method: "POST",
         signal: controller.signal,
-        data: {
-          question: clean,
-          page: location.pathname,
-          ...(patient ? { patientId: patient.id } : {}),
-          history,
-        },
+        data,
       });
-      if (active.current === controller)
+      if (active.current === controller) {
+        setFiles([]);
         setMessages((old) => [...old, { role: "assistant", ...result }]);
+      }
     } catch (err) {
-      if (active.current === controller) setError(err.message);
+      if (active.current === controller) {
+        setInput((old) => old || question);
+        setMessages((old) => old.slice(0, -1));
+        setError(err.message);
+      }
     } finally {
       if (active.current === controller) {
         active.current = null;
@@ -223,12 +329,12 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
     ? [
         "Quando os sintomas começaram?",
         "Quais alergias foram relatadas?",
-        "O que consta na última consulta?",
+        "Mostre um resumo da última consulta em imagem",
       ]
     : [
         "Quem são os meus últimos 5 pacientes?",
         "Quais consultas estão em revisão?",
-        "Quando a dor de Laura Campos começou?",
+        "Exporte o histórico de consultas em CSV",
       ];
   return (
     <aside
@@ -323,7 +429,10 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
         {messages.map((item, i) => (
           <div className={"message " + item.role} key={i}>
             {item.role === "user" ? (
-              item.text
+              <>
+                {item.text}
+                <PendingFiles files={item.uploaded ?? []} />
+              </>
             ) : (
               <>
                 <span className="answer-label">
@@ -334,40 +443,22 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
                 </span>
                 <p>{item.answer}</p>
                 {item.action && (
-                  <section className="chat-action">
-                    <strong>{item.action.title}</strong>
-                    <p>{item.action.detail}</p>
-                    {item.action.method === "DELETE" && (
-                      <p>{deletionWarning}</p>
-                    )}
-                    <div className="row-actions">
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          updateAction(i, {
-                            action: null,
-                            answer: "Ação cancelada.",
-                          })
-                        }
-                      >
-                        Cancelar
-                      </Button>
-                      <Button
-                        disabled={busy}
-                        className={
-                          item.action.method === "DELETE"
-                            ? "danger-solid"
-                            : "primary"
-                        }
-                        onClick={() => confirmAction(i, item.action)}
-                      >
-                        {item.action.method === "DELETE"
-                          ? "Confirmar exclusão"
-                          : "Confirmar alteração"}
-                      </Button>
-                    </div>
-                  </section>
+                  <ChatAction
+                    key={item.action.path}
+                    action={item.action}
+                    busy={busy}
+                    onCancel={() =>
+                      updateAction(i, {
+                        action: null,
+                        answer: "Ação cancelada.",
+                      })
+                    }
+                    onConfirm={(consent) =>
+                      confirmAction(i, item.action, consent)
+                    }
+                  />
                 )}
+                <ChatFiles files={item.attachments} base={base} />
                 {item.providerError && (
                   <small className="provider-error">{item.providerError}</small>
                 )}
@@ -426,12 +517,29 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
       </div>
       <form
         className="chat-form"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files"))
+            event.preventDefault();
+        }}
+        onDrop={(event) => {
+          if (event.dataTransfer.files.length) {
+            event.preventDefault();
+            addFiles([...event.dataTransfer.files]);
+          }
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           submit(input);
         }}
       >
         <VoicePanel voice={voice} />
+        <PendingFiles
+          files={files}
+          busy={busy}
+          onRemove={(index) =>
+            setFiles((old) => old.filter((_, i) => i !== index))
+          }
+        />
         {tooLong && (
           <p className="voice-error" role="status">
             A gravação gerou {input.length} caracteres. Revise a pergunta até o
@@ -439,6 +547,7 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
           </p>
         )}
         <div className="chat-composer">
+          <ChatFilePicker disabled={busy || voiceBusy} onPick={addFiles} />
           <Textarea
             rows={2}
             placeholder="Digite ou grave sua pergunta…"
@@ -478,7 +587,9 @@ export function Chat({ call, close, go, selection, onMutation, conversation }) {
           <button
             type="submit"
             className="button primary"
-            disabled={!input.trim() || tooLong || busy || voiceBusy}
+            disabled={
+              (!input.trim() && !files.length) || tooLong || busy || voiceBusy
+            }
             aria-label="Enviar pergunta"
           >
             <ArrowUp size={17} />

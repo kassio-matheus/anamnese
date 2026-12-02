@@ -144,6 +144,8 @@ export function transcriptSources(segments, speakers, overrides = {}) {
       kind: "Transcrição",
       body: (correction?.role ?? speakers[voice] ?? voice) + " — " + part.text,
       start: part.start,
+      end: part.end,
+      segmentId: part.id,
     };
   });
 }
