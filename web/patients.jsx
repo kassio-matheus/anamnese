@@ -233,7 +233,7 @@ export function Patients({ call, go }) {
   );
 }
 
-export function Patient({ call, id, go, openChat }) {
+export function Patient({ call, id, go, openChat, base }) {
   const state = useLoad(() => call("/patients/" + id), [call, id]);
   const [edit, setEdit] = useState(false);
   const record = state.value?.patient;
@@ -303,7 +303,12 @@ export function Patient({ call, id, go, openChat }) {
             <h2>Histórico de consultas</h2>
           </div>
         </div>
-        <VisitTable visits={state.value.visits} go={go} showPatient={false} />
+        <VisitTable
+          visits={state.value.visits}
+          go={go}
+          showPatient={false}
+          pdfBase={base}
+        />
       </div>
       {edit && (
         <PatientForm

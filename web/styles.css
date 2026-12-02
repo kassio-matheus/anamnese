@@ -404,6 +404,9 @@ strong {
 .row-actions {
   justify-content: flex-end;
 }
+td .pdf-actions {
+  justify-content: flex-start;
+}
 .person-title h1 {
   font-size: 27px;
 }

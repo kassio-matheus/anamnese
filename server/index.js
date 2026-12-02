@@ -431,9 +431,11 @@ org.post("/visits/:visitId/approve", async (req, res) =>
 org.get("/visits/:visitId/pdf", async (req, res) => {
   const id = visitId(req);
   const data = await downloadPDF(req.org, req.user, id);
+  const disposition = req.query.view === "inline" ? "inline" : "attachment";
   res.set({
     "Content-Type": "application/pdf",
-    "Content-Disposition": 'attachment; filename="anamnese-' + id + '.pdf"',
+    "Content-Length": String(data.length),
+    "Content-Disposition": `${disposition}; filename="anamnese-${id}.pdf"`,
     "Cache-Control": "private, no-store",
   }).end(data);
 });

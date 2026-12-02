@@ -345,7 +345,13 @@ function App() {
   else if (path === "/pacientes") content = <Patients call={call} go={go} />;
   else if (path.startsWith("/pacientes/"))
     content = (
-      <Patient call={call} go={go} id={path.split("/")[2]} openChat={setChat} />
+      <Patient
+        call={call}
+        go={go}
+        id={path.split("/")[2]}
+        openChat={setChat}
+        base={base}
+      />
     );
   else if (path === "/consultas") content = <Visits call={call} go={go} />;
   else if (path === "/consultas/nova")
