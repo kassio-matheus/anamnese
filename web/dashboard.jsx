@@ -1,5 +1,17 @@
+import { Card } from "@/components/ui/card";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/table";
+import { usePage, PageControls, PatientPicker } from "./pagination";
+import { Sparkles } from "lucide-react";
 import {
   ArrowDown,
+  BarChart3,
   ArrowRight,
   AudioLines,
   CheckCircle2,
@@ -11,7 +23,7 @@ import {
   Plus,
   Users,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   Avatar,
   Badge,
@@ -80,25 +92,25 @@ export function VisitTable({
     );
   return (
     <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            {showPatient && <th>Paciente</th>}
-            <th>Consulta</th>
-            <th>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {showPatient && <TableHead>Paciente</TableHead>}
+            <TableHead>Consulta</TableHead>
+            <TableHead>
               Data <ArrowDown size={12} />
-            </th>
-            <th>Status</th>
-            <th>
+            </TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>
               <span className="sr-only">Abrir</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {visits.map((visit) => (
-            <tr key={visit.id}>
+            <TableRow key={visit.id}>
               {showPatient && (
-                <td>
+                <TableCell>
                   <button
                     className="cell-button patient-cell"
                     onClick={() => go("/pacientes/" + visit.patientId)}
@@ -106,21 +118,21 @@ export function VisitTable({
                     <Avatar name={visit.patientName} />
                     <strong>{visit.patientName}</strong>
                   </button>
-                </td>
+                </TableCell>
               )}
-              <td>
+              <TableCell>
                 <button
                   className="cell-button"
                   onClick={() => go("/consultas/" + visit.id)}
                 >
                   {visit.title}
                 </button>
-              </td>
-              <td>{date(visit.createdAt)}</td>
-              <td>
+              </TableCell>
+              <TableCell>{date(visit.createdAt)}</TableCell>
+              <TableCell>
                 <Badge status={visit.status} />
-              </td>
-              <td>
+              </TableCell>
+              <TableCell>
                 <button
                   className="icon-button"
                   aria-label={"Abrir " + visit.title}
@@ -128,34 +140,20 @@ export function VisitTable({
                 >
                   <ChevronRight size={17} />
                 </button>
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }
 
-export function Dashboard({ call, go }) {
+export function Dashboard({ call, go, openChat }) {
   const state = useLoad(() => call("/overview"), [call]);
-  const [filter, setFilter] = useState("all");
-  const [search, setSearch] = useState("");
   const [demo, setDemo] = useState({ error: "", pending: false });
   const data = state.value;
-  const visits = useMemo(
-    () =>
-      (data?.visits || [])
-        .filter(
-          (v) =>
-            (filter === "all" || v.status === filter) &&
-            (v.patientName + " " + v.title)
-              .toLocaleLowerCase()
-              .includes(search.toLocaleLowerCase()),
-        )
-        .slice(0, 8),
-    [data, filter, search],
-  );
+  const visits = data?.visits ?? [];
   async function openDemo() {
     setDemo({ pending: true, error: "" });
     try {
@@ -187,38 +185,77 @@ export function Dashboard({ call, go }) {
           Nova consulta
         </Button>
       </div>
-      <section className="hero">
-        <div className="hero-copy">
-          <div className="hero-kicker">
-            <span /> ANAMNESE ASSISTIDA
-          </div>
-          <h2>Da conversa ao prontuário.</h2>
-          <p>
-            Grave a consulta, revise a anamnese com o áudio original e encontre
-            detalhes no histórico.
-          </p>
-          <Button
-            icon={Mic}
-            variant="primary"
-            onClick={() => go("/consultas/nova")}
-          >
-            Iniciar consulta <ArrowRight size={15} />
-          </Button>
+      <div className="command-hero">
+        <div className="command-orb">
+          <Sparkles size={23} />
         </div>
-        <WaveIllustration />
-      </section>
+        <div>
+          <h2>Encontre respostas no histórico</h2>
+          <p>
+            Consulte relatos de pacientes, detalhes das anamneses e recursos do
+            espaço.
+          </p>
+        </div>
+        <Button icon={Sparkles} onClick={openChat}>
+          Abrir assistente <ArrowRight size={15} />
+        </Button>
+      </div>
       <ErrorBox error={state.error || demo.error} />
       <div className="stats">
         {cards.map(([label, key, Icon, tone]) => (
-          <section className="stat" key={key}>
+          <Card className="stat" key={key}>
             <span className={"stat-icon " + tone}>
               <Icon size={18} />
             </span>
             <p>{label}</p>
             <strong>{data?.counts[key] ?? "—"}</strong>
-          </section>
+          </Card>
         ))}
       </div>
+      <Card className="panel activity-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Volume de consultas</h2>
+            <p>Últimos sete dias</p>
+          </div>
+          <span className="stat-icon mint">
+            <BarChart3 size={17} />
+          </span>
+        </div>
+        {data?.activity && (
+          <div className="activity-chart">
+            {data.activity.map(({ day, total }) => {
+              const label = new Date(day + "T12:00:00").toLocaleDateString(
+                "pt-BR",
+                { weekday: "short" },
+              );
+              const max = Math.max(
+                ...data.activity.map((point) => point.total),
+                1,
+              );
+              return (
+                <div
+                  className="activity-point"
+                  key={day}
+                  aria-label={day + ": " + total + " consultas"}
+                >
+                  <div className="activity-track">
+                    <span
+                      className="activity-bar"
+                      style={{
+                        "--amount": Math.round((total / max) * 100) + "%",
+                      }}
+                    >
+                      <small>{total}</small>
+                    </span>
+                  </div>
+                  <span>{label}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
       <section className="panel recent">
         <div className="panel-heading">
           <div>
@@ -226,25 +263,6 @@ export function Dashboard({ call, go }) {
             <p>Últimos registros do espaço clínico.</p>
           </div>
           <PillLink onClick={() => go("/consultas")}>Ver todas</PillLink>
-        </div>
-        <div className="table-tools">
-          <SearchBox
-            value={search}
-            onChange={setSearch}
-            placeholder="Buscar consulta ou paciente"
-          />
-          <SelectFilter
-            value={filter}
-            onChange={setFilter}
-            label="Filtrar por status"
-          >
-            <option value="all">Todos os status</option>
-            {Object.entries(statuses).map(([value, [label]]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </SelectFilter>
         </div>
         {state.loading && !data ? (
           <Loading />
@@ -274,16 +292,15 @@ export function Dashboard({ call, go }) {
 }
 
 export function Visits({ call, go }) {
-  const state = useLoad(() => call("/overview"), [call]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
-  const visits = (state.value?.visits || []).filter(
-    (v) =>
-      (filter === "all" || v.status === filter) &&
-      (v.patientName + " " + v.title)
-        .toLocaleLowerCase()
-        .includes(search.toLocaleLowerCase()),
-  );
+  const [patient, setPatient] = useState(null);
+  const state = usePage(call, "/visits", {
+    q: search,
+    status: filter === "all" ? null : filter,
+    patientId: patient?.id,
+  });
+  const visits = state.value?.items ?? [];
   return (
     <div className="page">
       <div className="page-heading">
@@ -307,6 +324,13 @@ export function Visits({ call, go }) {
             onChange={setSearch}
             placeholder="Buscar consulta ou paciente"
           />
+          <PatientPicker
+            call={call}
+            value={patient}
+            onChange={setPatient}
+            placeholder="Todos os pacientes"
+            allowEmpty
+          />
           <SelectFilter
             value={filter}
             onChange={setFilter}
@@ -325,6 +349,7 @@ export function Visits({ call, go }) {
         ) : (
           <VisitTable visits={visits} go={go} />
         )}
+        <PageControls state={state} />
       </section>
     </div>
   );

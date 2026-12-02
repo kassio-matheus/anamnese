@@ -64,17 +64,40 @@ export const initialize = () =>
       visit_id uuid REFERENCES geminios.visits ON DELETE CASCADE, source_id text NOT NULL, kind text NOT NULL,
       body text NOT NULL, starts_at numeric, embedding real[], PRIMARY KEY (visit_id, source_id)
     );
+    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+    ALTER TABLE geminios.organizations ADD COLUMN IF NOT EXISTS details jsonb NOT NULL DEFAULT '{}';
+    ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS intake jsonb NOT NULL DEFAULT '[]';
+    ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS patient_name text;
+    CREATE TABLE IF NOT EXISTS geminios.patient_details (
+      org_id uuid REFERENCES geminios.organizations NOT NULL, patient_id uuid NOT NULL,
+      details jsonb NOT NULL DEFAULT '{}', custom_values jsonb NOT NULL DEFAULT '{}',
+      PRIMARY KEY(org_id, patient_id)
+    );
+    CREATE TABLE IF NOT EXISTS geminios.patient_fields (
+      id uuid PRIMARY KEY, org_id uuid REFERENCES geminios.organizations NOT NULL,
+      label text NOT NULL, prompt text NOT NULL, UNIQUE(org_id,label)
+    );
+    CREATE TABLE IF NOT EXISTS geminios.password_resets (
+      token_hash text PRIMARY KEY, user_id uuid REFERENCES geminios.accounts NOT NULL,
+      expires_at timestamptz NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS password_resets_user ON geminios.password_resets(user_id);
+    CREATE INDEX IF NOT EXISTS visits_title_search ON geminios.visits USING gin(title gin_trgm_ops);
+    CREATE INDEX IF NOT EXISTS visits_name_search ON geminios.visits USING gin(patient_name gin_trgm_ops);
+    CREATE INDEX IF NOT EXISTS visits_cursor ON geminios.visits(org_id,created_at DESC,id DESC);
+    CREATE INDEX IF NOT EXISTS visits_patient_cursor ON geminios.visits(org_id,patient_id,created_at DESC,id DESC);
+    CREATE INDEX IF NOT EXISTS visits_status_cursor ON geminios.visits(org_id,status,created_at DESC,id DESC);
+    CREATE INDEX IF NOT EXISTS memberships_user ON geminios.memberships(user_id,org_id);
     CREATE INDEX IF NOT EXISTS sources_search ON geminios.sources USING gin (to_tsvector('portuguese', body));
   `);
   });
 
-export async function addOrg(q, userId, { name, kind }) {
+export async function addOrg(q, userId, { name, kind, details = {} }) {
   const id = randomUUID();
-  await q("INSERT INTO geminios.organizations(id,name,kind) VALUES($1,$2,$3)", [
-    id,
-    name,
-    kind,
-  ]);
+  await q(
+    "INSERT INTO geminios.organizations(id,name,kind,details) VALUES($1,$2,$3,$4)",
+    [id, name, kind, details],
+  );
   await q("INSERT INTO geminios.memberships VALUES($1,$2,'owner')", [
     id,
     userId,

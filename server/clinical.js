@@ -141,3 +141,62 @@ export function sourcesFor(note, segments, speakers) {
   }));
   return [...reports, ...dialogue];
 }
+
+export const intakeQuestions = [
+  [
+    "identity",
+    "Identificação",
+    "Como prefere ser chamado? Qual é a idade, profissão, com quem mora e quem é o contato de emergência?",
+  ],
+  [
+    "reason",
+    "Queixa principal",
+    "O que trouxe você à consulta? Qual é sua principal preocupação ou expectativa?",
+  ],
+  [
+    "onset",
+    "História da doença atual",
+    "Quando começou, com que frequência acontece e como evoluiu?",
+  ],
+  [
+    "severity",
+    "História da doença atual",
+    "Onde ocorre o sintoma e qual a intensidade? O que melhora ou piora?",
+  ],
+  [
+    "priorCare",
+    "História da doença atual",
+    "Já fez algum exame ou tratamento para isso? Qual foi o resultado?",
+  ],
+  [
+    "conditions",
+    "Antecedentes e medicamentos",
+    "Há doenças anteriores, cirurgias ou internações?",
+  ],
+  [
+    "drug",
+    "Antecedentes e medicamentos",
+    "Quais medicamentos, suplementos ou chás utiliza? Tem alergias?",
+  ],
+  [
+    "habits",
+    "Hábitos e histórico familiar",
+    "Como estão sono, alimentação e atividade física? Há uso de álcool, tabaco ou outras substâncias?",
+  ],
+  [
+    "stress",
+    "Hábitos e histórico familiar",
+    "Houve mudanças de rotina ou estresse recente?",
+  ],
+  [
+    "family",
+    "Hábitos e histórico familiar",
+    "Há histórico de doenças na família?",
+  ],
+];
+
+export const intakeEntry = z.object({
+  id: z.string().max(80),
+  text: z.string().trim().max(2000),
+  evidence: z.array(z.number().int().nonnegative()).max(20),
+});

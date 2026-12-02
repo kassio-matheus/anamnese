@@ -1,3 +1,7 @@
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { PatientPicker } from "./pagination";
 import {
   AudioLines,
   Check,
@@ -36,9 +40,14 @@ function browserMime() {
   );
 }
 export function NewVisit({ call, go, selected }) {
-  const state = useLoad(() => call("/patients"), [call]);
+  const selectedPatient = useLoad(
+    () => (selected ? call("/patients/" + selected) : Promise.resolve(null)),
+    [call, selected],
+  );
   const settings = useLoad(() => call("/settings"), [call]);
-  const [patient, setPatient] = useState(selected || "");
+  const [picked, setPicked] = useState(undefined);
+  const person = picked === undefined ? selectedPatient.value?.patient : picked;
+  const patient = person?.id;
   const [title, setTitle] = useState("Consulta de anamnese");
   const [mode, setMode] = useState("diarized");
   const [capture, setCapture] = useState("record");
@@ -205,7 +214,7 @@ export function NewVisit({ call, go, selected }) {
           <p>Grave ou envie a conversa para preparar a anamnese.</p>
         </div>
       </div>
-      <ErrorBox error={error || state.error || settings.error} />
+      <ErrorBox error={error || selectedPatient.error || settings.error} />
       {settings.value && !settings.value.aiConnected && (
         <div className="notice">
           <span>
@@ -220,23 +229,16 @@ export function NewVisit({ call, go, selected }) {
         <div className="form-grid">
           <label>
             Paciente
-            <select
-              aria-label="Paciente"
-              value={patient}
-              onChange={(e) => setPatient(e.target.value)}
-              required
-            >
-              <option value="">Selecione o paciente</option>
-              {state.value?.map((p) => (
-                <option value={p.id} key={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <PatientPicker
+              call={call}
+              value={person}
+              onChange={setPicked}
+              placeholder="Paciente"
+            />
           </label>
           <label>
             Título da consulta
-            <input
+            <Input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={160}
@@ -250,7 +252,7 @@ export function NewVisit({ call, go, selected }) {
           </Button>
         </div>
         <label className="checkbox">
-          <input
+          <Input
             type="checkbox"
             checked={consent}
             disabled={Boolean(recording)}
@@ -346,7 +348,7 @@ export function NewVisit({ call, go, selected }) {
             <FileAudio size={23} />
             <strong>{audio?.name || "Selecione um arquivo de áudio"}</strong>
             <small>WebM, M4A, MP3, WAV, OGG e FLAC · até 24 MB</small>
-            <input
+            <Input
               type="file"
               accept="audio/*,.webm,.m4a,.flac,.ogg"
               onChange={(e) => {
@@ -365,7 +367,7 @@ export function NewVisit({ call, go, selected }) {
         {capture === "manual" && (
           <label>
             Transcrição
-            <textarea
+            <Textarea
               rows={9}
               required
               value={transcript}
@@ -412,8 +414,7 @@ export function NewVisit({ call, go, selected }) {
           call={call}
           close={() => setModal(false)}
           onSave={(record) => {
-            state.replace([...(state.value || []), record]);
-            setPatient(record.id);
+            setPicked(record);
             setModal(false);
           }}
         />
@@ -427,6 +428,8 @@ export function Consultation({ id, call, base, go, config, startAt }) {
   const [person, setPerson] = useState(null);
   const [note, setNote] = useState(null),
     [speakers, setSpeakers] = useState({});
+  const [intake, setIntake] = useState([]);
+  const [skipCustom, setSkipCustom] = useState([]);
   const [section, setSection] = useState(config.sections[0][0]);
   const [status, setStatus] = useState({
     error: "",
@@ -451,6 +454,8 @@ export function Consultation({ id, call, base, go, config, startAt }) {
   useEffect(() => {
     if (record) {
       setNote(record.note);
+      setIntake(record.intake ?? []);
+      setSkipCustom(record.captured?.skippedCustom ?? []);
       setSpeakers(record.speakers);
     }
   }, [record]);
@@ -479,7 +484,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
         data:
           action === "retry"
             ? {}
-            : { note, speakers, revision: record.revision },
+            : { note, speakers, intake, skipCustom, revision: record.revision },
       });
       state.replace(result);
       setStatus({ error: "", pending: false, action });
@@ -505,7 +510,9 @@ export function Consultation({ id, call, base, go, config, startAt }) {
   const capture = Object.fromEntries(
     Object.entries(record.captured || {}).filter(
       ([key, value]) =>
-        value && (key !== "birthDate" || /^\d{4}-\d{2}-\d{2}$/.test(value)),
+        typeof value === "string" &&
+        value &&
+        (key !== "birthDate" || /^\d{4}-\d{2}-\d{2}$/.test(value)),
     ),
   );
   return (
@@ -616,68 +623,131 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                 </p>
               </div>
             </div>
-            <div className="report-fields">
-              {config.sections.map(([key, label]) => (
-                <div
-                  className={
-                    "report-field " +
-                    (section === key && canEdit ? "focused" : "")
-                  }
-                  key={key}
-                >
-                  <div>
-                    <label htmlFor={"note-" + key}>{label}</label>
-                    {canEdit && (
-                      <button className="link" onClick={() => setSection(key)}>
-                        {section === key
-                          ? "Seção selecionada"
-                          : "Selecionar seção"}
-                      </button>
-                    )}
-                  </div>
-                  {canEdit ? (
-                    <textarea
-                      id={"note-" + key}
-                      rows={2}
-                      placeholder="Não informado"
-                      value={note[key].text}
-                      onFocus={() => setSection(key)}
-                      maxLength={10000}
-                      onChange={(e) =>
-                        setNote({
-                          ...note,
-                          [key]: { ...note[key], text: e.target.value },
-                        })
-                      }
-                    />
-                  ) : (
-                    <p>{note[key].text || "Não informado"}</p>
-                  )}
-                  <div className="evidence">
-                    {note[key].evidence.map((id) => {
-                      const part = record.transcript.find(
-                        (item) => item.id === id,
-                      );
-                      if (!part) return null;
-                      return (
-                        <button
-                          key={id}
-                          onClick={() => {
-                            setAttached(id);
-                            seek(part.start);
+            <Tabs defaultValue="intake" className="review-tabs">
+              <TabsList>
+                <TabsTrigger value="intake">Questionário</TabsTrigger>
+                <TabsTrigger value="note">Resumo clínico</TabsTrigger>
+              </TabsList>
+              <TabsContent value="intake" className="report-fields">
+                {config.intakeQuestions.map(([id, group, prompt]) => {
+                  const entry = intake.find((item) => item.id === id);
+                  return (
+                    <div key={id} className="report-field questionnaire">
+                      <span className="question-group">{group}</span>
+                      <label htmlFor={"intake-" + id}>{prompt}</label>
+                      {canEdit ? (
+                        <Textarea
+                          id={"intake-" + id}
+                          rows={2}
+                          maxLength={2000}
+                          value={entry?.text ?? ""}
+                          placeholder="Não informado na consulta"
+                          onChange={(e) => {
+                            const text = e.target.value;
+                            setIntake((old) => [
+                              ...old.filter((item) => item.id !== id),
+                              { id, text, evidence: entry?.evidence ?? [] },
+                            ]);
                           }}
-                        >
-                          <Play size={11} />
-                          {part.start == null
-                            ? "Trecho " + (id + 1)
-                            : time(part.start)}
-                        </button>
-                      );
-                    })}
-                  </div>
+                        />
+                      ) : (
+                        <p>{entry?.text || "Não informado na consulta"}</p>
+                      )}
+                      <div className="evidence">
+                        {entry?.evidence.map((ref) => {
+                          const part = record.transcript.find(
+                            (item) => item.id === ref,
+                          );
+                          return (
+                            part && (
+                              <button
+                                key={ref}
+                                onClick={() => {
+                                  setAttached(ref);
+                                  seek(part.start);
+                                }}
+                              >
+                                <Play size={11} />
+                                {part.start == null
+                                  ? "Trecho " + (ref + 1)
+                                  : time(part.start)}
+                              </button>
+                            )
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </TabsContent>
+              <TabsContent value="note">
+                <div className="report-fields">
+                  {config.sections.map(([key, label]) => (
+                    <div
+                      className={
+                        "report-field " +
+                        (section === key && canEdit ? "focused" : "")
+                      }
+                      key={key}
+                    >
+                      <div>
+                        <label htmlFor={"note-" + key}>{label}</label>
+                        {canEdit && (
+                          <button
+                            className="link"
+                            onClick={() => setSection(key)}
+                          >
+                            {section === key
+                              ? "Seção selecionada"
+                              : "Selecionar seção"}
+                          </button>
+                        )}
+                      </div>
+                      {canEdit ? (
+                        <Textarea
+                          id={"note-" + key}
+                          rows={2}
+                          placeholder="Não informado"
+                          value={note[key].text}
+                          onFocus={() => setSection(key)}
+                          maxLength={10000}
+                          onChange={(e) =>
+                            setNote({
+                              ...note,
+                              [key]: { ...note[key], text: e.target.value },
+                            })
+                          }
+                        />
+                      ) : (
+                        <p>{note[key].text || "Não informado"}</p>
+                      )}
+                      <div className="evidence">
+                        {note[key].evidence.map((id) => {
+                          const part = record.transcript.find(
+                            (item) => item.id === id,
+                          );
+                          if (!part) return null;
+                          return (
+                            <button
+                              key={id}
+                              onClick={() => {
+                                setAttached(id);
+                                seek(part.start);
+                              }}
+                            >
+                              <Play size={11} />
+                              {part.start == null
+                                ? "Trecho " + (id + 1)
+                                : time(part.start)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </TabsContent>
+            </Tabs>
           </div>
           <div className="review-side">
             {Object.keys(capture).length > 0 && person && canEdit && (
@@ -690,6 +760,63 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                     Revisar dados
                   </Button>
                 </div>
+              </div>
+            )}
+            {!!record.captured?.custom?.length && (
+              <div className="panel form-panel">
+                <h3>Campos identificados na conversa</h3>
+                <p className="muted">
+                  Na aprovação, valores encontrados preenchem os campos em
+                  branco.
+                </p>
+                {record.captured.custom.map((entry) => (
+                  <div key={entry.id} className="report-field">
+                    <strong>
+                      {person?.fields?.find((field) => field.id === entry.id)
+                        ?.label || "Campo personalizado"}
+                    </strong>
+                    <p>{entry.text}</p>
+                    {canEdit && (
+                      <label className="checkbox">
+                        <Input
+                          type="checkbox"
+                          checked={!skipCustom.includes(entry.id)}
+                          onChange={(e) =>
+                            setSkipCustom(
+                              e.target.checked
+                                ? skipCustom.filter((id) => id !== entry.id)
+                                : [...skipCustom, entry.id],
+                            )
+                          }
+                        />
+                        Preencher no cadastro
+                      </label>
+                    )}
+                    <div className="evidence">
+                      {entry.evidence.map((ref) => {
+                        const part = record.transcript.find(
+                          (item) => item.id === ref,
+                        );
+                        return (
+                          part && (
+                            <button
+                              key={ref}
+                              onClick={() => {
+                                setAttached(ref);
+                                seek(part.start);
+                              }}
+                            >
+                              <Play size={11} />
+                              {part.start == null
+                                ? "Trecho " + (ref + 1)
+                                : time(part.start)}
+                            </button>
+                          )
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
             <div className="panel">

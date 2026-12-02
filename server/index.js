@@ -20,8 +20,15 @@ import {
   setSession,
   token,
 } from "./security.js";
-import { patients, patient, writePatient } from "./crm.js";
-import { hasAI, verifyKey } from "./ai.js";
+import { patientPage, patient } from "./crm.js";
+import {
+  detailedPatient,
+  fieldsFor,
+  profileLabels,
+  savePatient,
+} from "./patient-details.js";
+import { recover, recoveryAvailable, updatePassword } from "./passwords.js";
+import { hasAI, verifyKey, keyFor, transcribe } from "./ai.js";
 import {
   createVisit,
   listVisits,
@@ -31,7 +38,15 @@ import {
   startWorker,
   visit,
 } from "./visits.js";
-import { models, modes, noteSchema, roles, sections } from "./clinical.js";
+import {
+  intakeEntry,
+  intakeQuestions,
+  models,
+  modes,
+  noteSchema,
+  roles,
+  sections,
+} from "./clinical.js";
 import { ask } from "./chat.js";
 import { streamPDF } from "./pdf.js";
 
@@ -42,9 +57,30 @@ const uuid = z.uuid();
 const string = (max = 160) => z.string().trim().min(1).max(max);
 const opt = (max) => z.string().trim().max(max).default("");
 const email = z.string().trim().toLowerCase().pipe(z.email().max(200));
+const orgDetails = z
+  .object({
+    legalName: opt(180),
+    specialty: opt(100),
+    taxId: opt(30),
+    phone: opt(50),
+    email: opt(200),
+    address: opt(240),
+    city: opt(100),
+    region: opt(70),
+  })
+  .partial();
 const orgInput = z.object({
   name: string(),
-  kind: z.enum(["clinic", "office", "hospital", "independent"]),
+  kind: z.enum([
+    "clinic",
+    "office",
+    "hospital",
+    "independent",
+    "laboratory",
+    "telehealth",
+    "other",
+  ]),
+  details: orgDetails.optional(),
 });
 const patientInput = z.object({
   name: string(),
@@ -52,6 +88,15 @@ const patientInput = z.object({
   email: z.union([email, z.literal("")]).default(""),
   phone: opt(50),
   notes: opt(2000),
+  details: z
+    .object(
+      Object.fromEntries(
+        Object.keys(profileLabels).map((name) => [name, opt(300)]),
+      ),
+    )
+    .partial()
+    .optional(),
+  custom: z.record(uuid, z.string().trim().max(2000)).optional(),
 });
 const patientId = (req) => uuid.parse(req.params.patientId);
 const visitId = (req) => uuid.parse(req.params.visitId);
@@ -95,26 +140,76 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.1.0" });
+  res.json({ status: "ok", version: "0.2.0" });
 });
 app.get("/api/config", (req, res) =>
-  res.json({ sections, roles, models, crmUrl: process.env.TWENTY_PUBLIC_URL }),
+  res.json({
+    sections,
+    roles,
+    models,
+    intakeQuestions,
+    recoveryAvailable: recoveryAvailable(),
+  }),
 );
 
 const authThrottle = throttle(15 * 60000, 30);
-const credentials = z.object({ email, password: z.string().min(12).max(128) });
-app.post("/api/auth/register", authThrottle, async (req, res) => {
-  const data = credentials
-    .extend({ name: string(), code: string(128), org: orgInput.optional() })
+const passwordInput = z.string().min(12).max(128);
+const credentials = z.object({ email, password: passwordInput });
+function checkConfirmation(data) {
+  if (data.password !== data.confirmPassword)
+    throw httpError(422, "As senhas não conferem.");
+}
+app.post("/api/auth/recover", authThrottle, async (req, res) => {
+  const input = z.object({ email }).parse(req.body);
+  if (!recoveryAvailable())
+    throw httpError(
+      503,
+      "A recuperação por e-mail ainda precisa ser configurada.",
+    );
+  void recover(input.email).catch(() =>
+    console.error("Falha na recuperação de senha."),
+  );
+  res.status(202).json({ ok: true });
+});
+app.post("/api/auth/reset", authThrottle, async (req, res) => {
+  const data = z
+    .object({
+      code: string(128),
+      password: passwordInput,
+      confirmPassword: passwordInput,
+    })
     .parse(req.body);
-  const enrollment =
-    process.env.ENROLLMENT_CODE &&
-    safeEqual(data.code, process.env.ENROLLMENT_CODE);
+  checkConfirmation(data);
+  await updatePassword(res, data);
+  res.json({ ok: true });
+});
+app.put("/api/auth/password", account, authThrottle, async (req, res) => {
+  const data = z
+    .object({
+      current: passwordInput,
+      password: passwordInput,
+      confirmPassword: passwordInput,
+    })
+    .parse(req.body);
+  checkConfirmation(data);
+  await updatePassword(res, { ...data, userId: req.user.id });
+  res.json({ ok: true });
+});
+app.post("/api/auth/register", async (req, res) => {
+  const data = credentials
+    .extend({
+      name: string(),
+      confirmPassword: passwordInput,
+      code: string(128).optional(),
+      org: orgInput.optional(),
+    })
+    .parse(req.body);
+  checkConfirmation(data);
   const id = randomUUID();
   const password = await passwordHash(data.password);
   const orgId = await transaction(async (q) => {
     let invited;
-    if (!enrollment) {
+    if (data.code) {
       const result = await q(
         `UPDATE geminios.invites SET used_at=now()
         WHERE token_hash=$1 AND expires_at>now() AND used_at IS NULL RETURNING org_id`,
@@ -167,12 +262,27 @@ app.post("/api/auth/logout", async (req, res) => {
   res.json({ ok: true });
 });
 app.get("/api/me", account, async (req, res) => {
+  const selected = uuid.safeParse(req.query.org);
   const { rows } = await query(
     `SELECT o.id,o.name,o.kind,m.role FROM geminios.organizations o
-    JOIN geminios.memberships m ON m.org_id=o.id WHERE m.user_id=$1 ORDER BY o.created_at`,
-    [req.user.id],
+     JOIN geminios.memberships m ON m.org_id=o.id WHERE m.user_id=$1
+     ORDER BY (o.id=$2::uuid) DESC NULLS LAST,o.created_at,o.id LIMIT 1`,
+    [req.user.id, selected.success ? selected.data : null],
   );
-  res.json({ user: req.user, organizations: rows });
+  res.json({ user: req.user, organization: rows[0] ?? null });
+});
+app.get("/api/workspaces", account, async (req, res) => {
+  const { q, cursor, limit } = pageInput.parse(req.query);
+  const after = cursor ? uuid.parse(cursor) : null;
+  const { rows } = await query(
+    `SELECT o.id,o.name,o.kind,m.role FROM geminios.memberships m
+    JOIN geminios.organizations o ON o.id=m.org_id WHERE m.user_id=$1
+    AND ($2='' OR strpos(lower(o.name),lower($2))>0) AND ($3::uuid IS NULL OR m.org_id>$3)
+    ORDER BY m.org_id LIMIT $4`,
+    [req.user.id, q, after, limit + 1],
+  );
+  const items = rows.slice(0, limit);
+  res.json({ items, next: rows.length > limit ? items.at(-1).id : null });
 });
 app.post("/api/orgs", account, throttle(60000, 12), async (req, res) => {
   const data = orgInput.parse(req.body);
@@ -209,53 +319,99 @@ app.post(
 const org = express.Router({ mergeParams: true });
 app.use("/api/orgs/:orgId", account, organization, org);
 org.get("/overview", async (req, res) => res.json(await overview(req.org)));
-org.get("/patients", async (req, res) => res.json(await patients(req.org.id)));
+const pageInput = z.object({
+  q: opt(120),
+  cursor: z.string().max(4096).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+org.get("/patients", async (req, res) =>
+  res.json(await patientPage(req.org.id, pageInput.parse(req.query))),
+);
+org.get("/patient-fields", async (req, res) =>
+  res.json(await fieldsFor(req.org.id)),
+);
+org.post("/patient-fields", owner, throttle(60000, 20), async (req, res) => {
+  const field = z
+    .object({ label: string(80), prompt: string(240) })
+    .parse(req.body);
+  const result = await transaction(async (q) => {
+    await q("SELECT id FROM geminios.organizations WHERE id=$1 FOR UPDATE", [
+      req.org.id,
+    ]);
+    const {
+      rows: [{ count }],
+    } = await q(
+      "SELECT count(*)::int count FROM geminios.patient_fields WHERE org_id=$1",
+      [req.org.id],
+    );
+    if (count >= 50)
+      throw httpError(422, "O espaço já tem 50 campos personalizados.");
+    const {
+      rows: [item],
+    } = await q(
+      "INSERT INTO geminios.patient_fields VALUES($1,$2,$3,$4) ON CONFLICT(org_id,label) DO NOTHING RETURNING id,label,prompt",
+      [randomUUID(), req.org.id, field.label, field.prompt],
+    );
+    if (!item) throw httpError(409, "Já existe um campo com esse nome.");
+    return item;
+  });
+  res.status(201).json(result);
+});
+
 org.get("/patients/:patientId", async (req, res) => {
-  const record = await patient(req.org.id, patientId(req));
+  const record = await detailedPatient(req.org.id, patientId(req));
   res.json({
     patient: record,
-    visits: await listVisits(req.org.id, record.id),
+    visits: await listVisits(req.org.id, {
+      patientId: record.id,
+      ...pageInput.parse(req.query),
+    }),
   });
 });
 const writeThrottle = throttle(60000, 40);
 org.post("/patients", writeThrottle, async (req, res) =>
   res
     .status(201)
-    .json(await writePatient(req.org.id, patientInput.parse(req.body))),
+    .json(await savePatient(req.org.id, patientInput.parse(req.body))),
 );
 org.patch("/patients/:patientId", writeThrottle, async (req, res) =>
   res.json(
-    await writePatient(
-      req.org.id,
-      patientInput.parse(req.body),
-      patientId(req),
-    ),
+    await savePatient(req.org.id, patientInput.parse(req.body), patientId(req)),
   ),
 );
 
 org.get("/settings", async (req, res) => {
-  const { rows } = await query(
-    `SELECT a.name,a.email,m.role FROM geminios.memberships m JOIN geminios.accounts a ON a.id=m.user_id
-    WHERE m.org_id=$1 ORDER BY m.role DESC,a.name`,
-    [req.org.id],
-  );
   res.json({
     name: req.org.name,
     kind: req.org.kind,
     role: req.org.role,
+    details: req.org.details,
     aiModel: req.org.ai_model,
     aiConnected: hasAI(req.org),
     customKey: Boolean(req.org.ai_key),
-    members: rows,
   });
+});
+org.get("/members", async (req, res) => {
+  const { q, cursor, limit } = pageInput.parse(req.query);
+  const { rows } = await query(
+    `SELECT a.name,a.email,m.role FROM geminios.memberships m JOIN geminios.accounts a ON a.id=m.user_id
+      WHERE m.org_id=$1 AND ($2='' OR strpos(lower(a.name),lower($2))>0 OR strpos(a.email,lower($2))>0)
+      AND ($3::text IS NULL OR a.email>$3) ORDER BY a.email LIMIT $4`,
+    [req.org.id, q, cursor ?? null, limit + 1],
+  );
+  const items = rows.slice(0, limit);
+  res.json({ items, next: rows.length > limit ? items.at(-1).email : null });
 });
 org.patch("/settings", owner, async (req, res) => {
   const data = orgInput.parse(req.body);
-  await query("UPDATE geminios.organizations SET name=$2,kind=$3 WHERE id=$1", [
-    req.org.id,
-    data.name,
-    data.kind,
-  ]);
+  await query(
+    "UPDATE geminios.organizations SET name=$2,kind=$3,details=details || $4::jsonb WHERE id=$1",
+    [req.org.id, data.name, data.kind, data.details ?? {}],
+  );
+  res.json({ ok: true });
+});
+org.post("/settings/ai/check", owner, throttle(60000, 8), async (req, res) => {
+  await verifyKey(keyFor(req.org), req.org.ai_model);
   res.json({ ok: true });
 });
 org.put("/settings/ai", owner, throttle(60000, 10), async (req, res) => {
@@ -343,7 +499,18 @@ const visitInput = z.object({
   duration: z.coerce.number().min(0).max(14400).default(0),
   transcript: z.string().trim().max(120000).default(""),
 });
-org.get("/visits", async (req, res) => res.json(await listVisits(req.org.id)));
+org.get("/visits", async (req, res) => {
+  const filters = pageInput
+    .extend({
+      patientId: uuid.optional(),
+      status: z
+        .enum(["draft", "approved", "queued", "processing", "failed"])
+        .optional(),
+    })
+    .parse(req.query);
+  if (filters.patientId) await patient(req.org.id, filters.patientId);
+  res.json(await listVisits(req.org.id, filters));
+});
 org.post("/visits", writeThrottle, upload.single("audio"), async (req, res) => {
   const data = visitInput.parse(req.body);
   const usesAudio = ["diarized", "economy"].includes(data.mode);
@@ -366,14 +533,17 @@ org.post("/visits", writeThrottle, upload.single("audio"), async (req, res) => {
     );
 });
 org.post("/demo", throttle(60000, 8), async (req, res) => {
-  const list = await patients(req.org.id);
+  const { items: list } = await patientPage(req.org.id, {
+    q: "Laura Campos",
+    limit: 20,
+  });
   const record =
     list.find(
       (item) =>
         item.name === "Laura Campos" &&
         item.notes === "Paciente fictícia da demonstração.",
     ) ??
-    (await writePatient(
+    (await savePatient(
       req.org.id,
       patientInput.parse({
         name: "Laura Campos",
@@ -381,19 +551,17 @@ org.post("/demo", throttle(60000, 8), async (req, res) => {
         notes: "Paciente fictícia da demonstração.",
       }),
     ));
-  const last = (await listVisits(req.org.id, record.id)).find(
-    (item) => item.mode === "demo",
+  const last = (
+    await listVisits(req.org.id, { patientId: record.id, limit: 50 })
+  ).items.find((item) => item.mode === "demo");
+  res.status(201).json(
+    last ??
+      (await createVisit(req.org, req.user, {
+        patientId: record.id,
+        title: "Consulta demonstrativa",
+        mode: "demo",
+      })),
   );
-  res
-    .status(201)
-    .json(
-      last ??
-        (await createVisit(req.org, req.user, {
-          patientId: record.id,
-          title: "Consulta demonstrativa",
-          mode: "demo",
-        })),
-    );
 });
 org.get("/visits/:visitId", async (req, res) =>
   res.json(await visit(req.org.id, visitId(req))),
@@ -403,6 +571,8 @@ org.post("/visits/:visitId/retry", writeThrottle, async (req, res) =>
 );
 const reviewInput = z.object({
   note: noteSchema,
+  intake: z.array(intakeEntry).max(20).optional(),
+  skipCustom: z.array(uuid).max(50).optional(),
   speakers: z.record(z.string().max(100), z.enum(roles)),
   revision: z.number().int().nonnegative(),
 });
@@ -475,6 +645,26 @@ org.get("/visits/:visitId/audio", async (req, res) => {
     })
     .end(file.data.subarray(start, end + 1));
 });
+org.post(
+  "/chat/audio",
+  throttle(60000, 12),
+  multer({ limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single("audio"),
+  async (req, res) => {
+    if (!req.file) throw httpError(422, "Envie uma gravação.");
+    const file = validateAudio(req.file);
+    const transcript = await transcribe(
+      req.org,
+      { mime: file.mime, data: file.buffer },
+      "economy",
+    );
+    res.json({
+      text: transcript
+        .map(({ text }) => text)
+        .join(" ")
+        .slice(0, 1200),
+    });
+  },
+);
 org.post("/chat", throttle(60000, 18), async (req, res) => {
   const input = z
     .object({
@@ -497,20 +687,16 @@ app.get(/.*/, (req, res) => res.sendFile(join(root, "dist", "index.html")));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   if (error instanceof z.ZodError) {
-    return res
-      .status(422)
-      .json({
-        error: "Confira os campos informados.",
-        fields: error.issues.map((issue) => issue.path.join(".")),
-      });
+    return res.status(422).json({
+      error: "Confira os campos informados.",
+      fields: error.issues.map((issue) => issue.path.join(".")),
+    });
   }
   if (error instanceof multer.MulterError)
-    return res
-      .status(413)
-      .json({
-        error:
-          "O anexo excede o limite de 24 MB ou o formato do envio é inválido.",
-      });
+    return res.status(413).json({
+      error:
+        "O anexo excede o limite de 24 MB ou o formato do envio é inválido.",
+    });
   if (error.status) {
     if (error.details)
       console.warn("Falha na operação Twenty", req.method, error.status);
@@ -525,9 +711,10 @@ await initialize();
 const stop = startWorker();
 const cleanup = setInterval(
   () =>
-    query("DELETE FROM geminios.sessions WHERE expires_at <= now()").catch(
-      () => {},
-    ),
+    Promise.all([
+      query("DELETE FROM geminios.sessions WHERE expires_at <= now()"),
+      query("DELETE FROM geminios.password_resets WHERE expires_at<=now()"),
+    ]).catch(() => {}),
   60 * 60_000,
 );
 cleanup.unref();

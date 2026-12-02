@@ -1,3 +1,15 @@
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/table";
+import { usePage, PageControls } from "./pagination";
+import { DetailInputs, profileLabels } from "./profile-fields";
 import {
   CalendarDays,
   ChevronRight,
@@ -33,6 +45,7 @@ const emptyPatient = {
 };
 export function PatientForm({ initial, capture, call, close, onSave }) {
   const [values, set] = useState({ ...emptyPatient, ...initial, ...capture });
+  const fields = useLoad(() => call("/patient-fields"), [call]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const update = ({ target }) =>
@@ -62,7 +75,7 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
       subtitle={
         capture
           ? "Confira os dados identificados na transcrição antes de salvar."
-          : "O cadastro será salvo no Twenty."
+          : "Dados de identificação, contato e informações do paciente."
       }
       close={close}
     >
@@ -70,7 +83,7 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
         <ErrorBox error={error} />
         <label>
           Nome completo
-          <input
+          <Input
             autoFocus
             required
             name="name"
@@ -83,7 +96,7 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
         <div className="form-grid">
           <label>
             Data de nascimento
-            <input
+            <Input
               type="date"
               name="birthDate"
               value={values.birthDate}
@@ -92,7 +105,7 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
           </label>
           <label>
             Telefone
-            <input
+            <Input
               type="tel"
               name="phone"
               value={values.phone}
@@ -104,7 +117,7 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
         </div>
         <label>
           E-mail
-          <input
+          <Input
             type="email"
             name="email"
             value={values.email}
@@ -115,7 +128,7 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
         </label>
         <label>
           Observações cadastrais
-          <textarea
+          <Textarea
             name="notes"
             value={values.notes}
             onChange={update}
@@ -123,6 +136,27 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
             maxLength={2000}
           />
         </label>
+        <details className="detail-group">
+          <summary>Informações adicionais</summary>
+          <DetailInputs
+            labels={profileLabels}
+            values={values.details}
+            onChange={(details) => set({ ...values, details })}
+          />
+        </details>
+        {fields.value?.length > 0 && (
+          <details className="detail-group" open>
+            <summary>Campos personalizados</summary>
+            <DetailInputs
+              multiline
+              labels={Object.fromEntries(
+                fields.value.map((field) => [field.id, field.label]),
+              )}
+              values={values.custom}
+              onChange={(custom) => set({ ...values, custom })}
+            />
+          </details>
+        )}
         <div className="modal-actions">
           <Button type="button" onClick={close}>
             Cancelar
@@ -137,22 +171,16 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
 }
 
 export function Patients({ call, go }) {
-  const state = useLoad(() => call("/patients"), [call]);
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState(false);
-  const normalized = (str) =>
-    str.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  const visible = (state.value || []).filter((p) =>
-    normalized([p.name, p.email, p.phone].join(" ")).includes(
-      normalized(search),
-    ),
-  );
+  const state = usePage(call, "/patients", { q: search });
+  const visible = state.value?.items ?? [];
   return (
     <div className="page">
       <div className="page-heading">
         <div>
           <h1>Pacientes</h1>
-          <p>Cadastros no Twenty e histórico de consultas por paciente.</p>
+          <p>Cadastros e histórico de consultas por paciente.</p>
         </div>
         <Button icon={Plus} variant="primary" onClick={() => setModal(true)}>
           Novo paciente
@@ -171,20 +199,20 @@ export function Patients({ call, go }) {
           <Loading />
         ) : visible.length ? (
           <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nome</th>
-                  <th>Nascimento</th>
-                  <th>E-mail</th>
-                  <th>Telefone</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Nome</TableHead>
+                  <TableHead>Nascimento</TableHead>
+                  <TableHead>E-mail</TableHead>
+                  <TableHead>Telefone</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {visible.map((item) => (
-                  <tr key={item.id}>
-                    <td>
+                  <TableRow key={item.id}>
+                    <TableCell>
                       <button
                         className="cell-button patient-cell"
                         onClick={() => go("/pacientes/" + item.id)}
@@ -192,11 +220,11 @@ export function Patients({ call, go }) {
                         <Avatar name={item.name} />
                         <strong>{item.name}</strong>
                       </button>
-                    </td>
-                    <td>{date(item.birthDate)}</td>
-                    <td>{item.email || "—"}</td>
-                    <td>{item.phone || "—"}</td>
-                    <td>
+                    </TableCell>
+                    <TableCell>{date(item.birthDate)}</TableCell>
+                    <TableCell>{item.email || "—"}</TableCell>
+                    <TableCell>{item.phone || "—"}</TableCell>
+                    <TableCell>
                       <button
                         className="icon-button"
                         onClick={() => go("/pacientes/" + item.id)}
@@ -204,11 +232,11 @@ export function Patients({ call, go }) {
                       >
                         <ChevronRight size={17} />
                       </button>
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         ) : (
           <Empty
@@ -221,6 +249,7 @@ export function Patients({ call, go }) {
             }
           />
         )}
+        <PageControls state={state} />
       </section>
       {modal && (
         <PatientForm
@@ -235,6 +264,7 @@ export function Patients({ call, go }) {
 
 export function Patient({ call, id, go, openChat }) {
   const state = useLoad(() => call("/patients/" + id), [call, id]);
+  const history = usePage(call, "/patients/" + id);
   const [edit, setEdit] = useState(false);
   const record = state.value?.patient;
   if (!record)
@@ -286,6 +316,14 @@ export function Patient({ call, id, go, openChat }) {
             ["E-mail", record.email || "—", Mail],
             ["Telefone", record.phone || "—", Phone],
             ["Observações", record.notes || "—", FileText],
+            ...Object.entries(profileLabels)
+              .filter(([key]) => record.details?.[key])
+              .map(([key, label]) => [label, record.details[key], FileText]),
+            ...(record.fields ?? []).map(({ id, label }) => [
+              label,
+              record.custom?.[id] || "—",
+              FileText,
+            ]),
           ].map(([label, value, Icon]) => (
             <div key={label}>
               <Icon size={17} />
@@ -303,7 +341,22 @@ export function Patient({ call, id, go, openChat }) {
             <h2>Histórico de consultas</h2>
           </div>
         </div>
-        <VisitTable visits={state.value.visits} go={go} showPatient={false} />
+        <ErrorBox error={history.error} />
+        {history.loading ? (
+          <Loading />
+        ) : (
+          <VisitTable
+            visits={history.value?.visits?.items ?? []}
+            go={go}
+            showPatient={false}
+          />
+        )}
+        <PageControls
+          state={{
+            ...history,
+            next: history.value?.visits?.next ? history.next : null,
+          }}
+        />
       </div>
       {edit && (
         <PatientForm
@@ -311,7 +364,10 @@ export function Patient({ call, id, go, openChat }) {
           call={call}
           close={() => setEdit(false)}
           onSave={(patient) => {
-            state.replace({ ...state.value, patient });
+            state.replace({
+              ...state.value,
+              patient: { ...record, ...patient },
+            });
             setEdit(false);
           }}
         />

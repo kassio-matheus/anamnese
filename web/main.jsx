@@ -1,5 +1,9 @@
+import { usePage, PageControls } from "./pagination";
+import { SearchBox } from "./shared";
 import "@fontsource-variable/inter";
+import "./theme.css";
 import "./styles.css";
+import { Input } from "@/components/ui/input";
 import React, { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -40,12 +44,15 @@ const nav = [
   ["/configuracoes", "Configurações", Settings2],
 ];
 
-function Auth({ onAuth }) {
+function Auth({ onAuth, resetCode }) {
   const [register, setRegister] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [sent, setSent] = useState(false);
   const [invited, setInvited] = useState(false);
   const [values, setValues] = useState({
     email: "",
     password: "",
+    confirmPassword: "",
     name: "",
     code: "",
     space: "",
@@ -60,21 +67,29 @@ function Auth({ onAuth }) {
     e.preventDefault();
     setPending(true);
     setError("");
-    const { email, password, name, code, space, kind } = values;
+    const { email, password, confirmPassword, name, code, space, kind } =
+      values;
     try {
+      if (recovering) {
+        await request("/auth/recover", { method: "POST", data: { email } });
+        setSent(true);
+        return;
+      }
       const result = await request(
-        "/auth/" + (register ? "register" : "login"),
+        "/auth/" + (resetCode ? "reset" : register ? "register" : "login"),
         {
           method: "POST",
-          data: register
-            ? {
-                email,
-                password,
-                name,
-                code,
-                ...(invited ? {} : { org: { name: space, kind } }),
-              }
-            : { email, password },
+          data: resetCode
+            ? { code: resetCode, password, confirmPassword }
+            : register
+              ? {
+                  email,
+                  password,
+                  name,
+                  confirmPassword,
+                  ...(invited ? { code } : { org: { name: space, kind } }),
+                }
+              : { email, password },
         },
       );
       await onAuth(result.orgId);
@@ -115,18 +130,36 @@ function Auth({ onAuth }) {
             <Mark />
             <strong>Gêminios</strong>
           </div>
-          <h2>{register ? "Crie sua conta" : "Entre no seu espaço"}</h2>
+          <h2>
+            {resetCode
+              ? "Redefinir senha"
+              : recovering
+                ? "Recuperar senha"
+                : register
+                  ? "Crie sua conta"
+                  : "Entre no seu espaço"}
+          </h2>
           <p>
-            {register
-              ? "Use seu código de acesso ou um convite da equipe."
-              : "Acesse pacientes, consultas e anamneses."}
+            {resetCode
+              ? "Escolha uma nova senha para a sua conta."
+              : recovering
+                ? "Informe o e-mail da sua conta."
+                : register
+                  ? "Crie seu espaço clínico ou use um convite de equipe."
+                  : "Acesse pacientes, consultas e anamneses."}
           </p>
           <form className="form-stack" onSubmit={submit}>
             <ErrorBox error={error} />
+            {sent && (
+              <div className="notice success">
+                Se o e-mail estiver cadastrado, enviaremos um link de
+                recuperação.
+              </div>
+            )}
             {register && (
               <label>
                 Seu nome
-                <input
+                <Input
                   required
                   value={values.name}
                   onChange={(e) => change("name", e.target.value)}
@@ -135,43 +168,65 @@ function Auth({ onAuth }) {
                 />
               </label>
             )}
-            <label>
-              E-mail
-              <input
-                type="email"
-                required
-                value={values.email}
-                onChange={(e) => change("email", e.target.value)}
-                autoComplete="username"
-                placeholder="voce@exemplo.com"
-              />
-            </label>
-            <label>
-              Senha
-              <input
-                type="password"
-                required
-                minLength={12}
-                maxLength={128}
-                value={values.password}
-                onChange={(e) => change("password", e.target.value)}
-                autoComplete={register ? "new-password" : "current-password"}
-                placeholder={register ? "Ao menos 12 caracteres" : "Sua senha"}
-              />
-            </label>
+            {!resetCode && (
+              <label>
+                E-mail
+                <Input
+                  type="email"
+                  required
+                  value={values.email}
+                  onChange={(e) => change("email", e.target.value)}
+                  autoComplete="username"
+                  placeholder="voce@exemplo.com"
+                />
+              </label>
+            )}
+            {!recovering && (
+              <label>
+                Senha
+                <Input
+                  type="password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  value={values.password}
+                  onChange={(e) => change("password", e.target.value)}
+                  autoComplete={register ? "new-password" : "current-password"}
+                  placeholder={
+                    register ? "Ao menos 12 caracteres" : "Sua senha"
+                  }
+                />
+              </label>
+            )}
+            {(register || resetCode) && (
+              <label>
+                Confirmar senha
+                <Input
+                  type="password"
+                  minLength={12}
+                  maxLength={128}
+                  required
+                  value={values.confirmPassword}
+                  onChange={(e) => change("confirmPassword", e.target.value)}
+                  autoComplete="new-password"
+                />
+              </label>
+            )}
             {register && (
               <>
-                <label>
-                  Código de acesso ou convite
-                  <input
-                    required
-                    value={values.code}
-                    onChange={(e) => change("code", e.target.value)}
-                    maxLength={128}
-                  />
-                </label>
+                {invited && (
+                  <label>
+                    Código de convite
+                    <Input
+                      required
+                      value={values.code}
+                      onChange={(e) => change("code", e.target.value)}
+                      maxLength={128}
+                    />
+                  </label>
+                )}
                 <label className="checkbox">
-                  <input
+                  <Input
                     type="checkbox"
                     checked={invited}
                     onChange={(e) => setInvited(e.target.checked)}
@@ -182,7 +237,7 @@ function Auth({ onAuth }) {
                   <div className="form-grid">
                     <label>
                       Nome do espaço
-                      <input
+                      <Input
                         required
                         value={values.space}
                         onChange={(e) => change("space", e.target.value)}
@@ -201,21 +256,49 @@ function Auth({ onAuth }) {
               </>
             )}
             <Button variant="primary" disabled={pending}>
-              {pending ? "Aguarde…" : register ? "Criar conta" : "Entrar"}
+              {pending
+                ? "Aguarde…"
+                : resetCode
+                  ? "Salvar nova senha"
+                  : recovering
+                    ? "Enviar link"
+                    : register
+                      ? "Criar conta"
+                      : "Entrar"}
               <ArrowRight size={16} />
             </Button>
           </form>
           <div className="auth-switch">
-            {register ? "Já tem uma conta?" : "Tem um código de acesso?"}{" "}
-            <button
-              className="link"
-              onClick={() => {
-                setRegister(!register);
-                setError("");
-              }}
-            >
-              {register ? "Entrar" : "Criar conta"}
-            </button>
+            {resetCode ? (
+              <a className="link" href="/">
+                Voltar ao login
+              </a>
+            ) : (
+              <>
+                <button
+                  className="link"
+                  onClick={() => {
+                    setRegister(!register && !recovering);
+                    setRecovering(false);
+                    setError("");
+                    setSent(false);
+                  }}
+                >
+                  {register || recovering ? "Voltar ao login" : "Criar conta"}
+                </button>
+                {!register && !recovering && (
+                  <button
+                    className="link"
+                    onClick={() => {
+                      setRecovering(true);
+                      setError("");
+                    }}
+                  >
+                    Esqueci minha senha
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -223,25 +306,32 @@ function Auth({ onAuth }) {
   );
 }
 
+const emptyWorkspaces = () => Promise.resolve({ items: [], next: null });
+
 function App() {
   const [config, setConfig] = useState(null);
   const [account, setAccount] = useState(undefined);
   const [problem, setProblem] = useState("");
-  const [orgId, setOrgId] = useState(
-    () => localStorage.getItem("geminios.org") || "",
-  );
   const [route, setRoute] = useState(
     () => window.location.pathname + window.location.search,
   );
   const [workspaceMenu, setWorkspaceMenu] = useState(false);
+  const [workspaceSearch, setWorkspaceSearch] = useState("");
+  const workspacePage = usePage(
+    workspaceMenu ? request : emptyWorkspaces,
+    "/workspaces",
+    { q: workspaceSearch, limit: 12 },
+  );
   const [mobileMenu, setMobileMenu] = useState(false);
   const [spaceModal, setSpaceModal] = useState(false);
   const [chat, setChat] = useState(null);
   const reloadMe = useCallback(async (selected) => {
     try {
-      const result = await request("/me");
+      const id = selected || localStorage.getItem("geminios.org") || "";
+      const result = await request("/me?" + new URLSearchParams({ org: id }));
       setAccount(result);
-      if (selected) setOrgId(selected);
+      if (result.organization)
+        localStorage.setItem("geminios.org", result.organization.id);
     } catch (err) {
       if (err.status === 401) setAccount(null);
       else {
@@ -260,9 +350,7 @@ function App() {
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, [reloadMe]);
-  const organization =
-    account?.organizations.find((o) => o.id === orgId) ||
-    account?.organizations[0];
+  const organization = account?.organization;
   const base = "/orgs/" + organization?.id;
   const call = useCallback(
     (path, options) => request(base + path, options),
@@ -276,14 +364,13 @@ function App() {
     window.scrollTo(0, 0);
   }, []);
   const choose = useCallback(
-    (id) => {
-      localStorage.setItem("geminios.org", id);
-      setOrgId(id);
+    async (id) => {
+      await reloadMe(id);
       setWorkspaceMenu(false);
       setChat(null);
       go("/");
     },
-    [go],
+    [go, reloadMe],
   );
   useEffect(() => {
     const key = (e) => {
@@ -311,9 +398,14 @@ function App() {
       </div>
     );
   if (!config || account === undefined) return <Loading />;
-  if (!account)
+  if (!account || location.pathname === "/redefinir-senha")
     return (
       <Auth
+        resetCode={
+          location.pathname === "/redefinir-senha"
+            ? location.hash.slice(1) || "inválido"
+            : ""
+        }
         onAuth={async (id) => {
           await reloadMe(id);
           go("/");
@@ -367,7 +459,7 @@ function App() {
     );
   else if (path === "/configuracoes")
     content = <Settings call={call} config={config} reloadMe={reloadMe} />;
-  else content = <Dashboard call={call} go={go} />;
+  else content = <Dashboard call={call} go={go} openChat={() => setChat({})} />;
   return (
     <div className="app-shell">
       {mobileMenu && (
@@ -402,12 +494,19 @@ function App() {
           </button>
           {workspaceMenu && (
             <div className="workspace-popover">
-              {account.organizations.map((space) => (
+              <SearchBox
+                value={workspaceSearch}
+                onChange={setWorkspaceSearch}
+                placeholder="Buscar espaço"
+              />
+              <ErrorBox error={workspacePage.error} />
+              {workspacePage.value?.items.map((space) => (
                 <button key={space.id} onClick={() => choose(space.id)}>
                   <Avatar name={space.name} />
                   {space.name}
                 </button>
               ))}
+              <PageControls state={workspacePage} />
               <button
                 onClick={() => {
                   setSpaceModal(true);
@@ -441,17 +540,10 @@ function App() {
             onClick={() => setChat(chat ? null : {})}
           >
             <Sparkles size={17} />
-            Chat do histórico
+            Assistente
           </button>
         </nav>
         <div className="sidebar-footer">
-          <div className="crm-footer">
-            <span className="twenty-mark">20</span>
-            <div>
-              <strong>Twenty CRM</strong>
-              <small>Cadastros de pacientes</small>
-            </div>
-          </div>
           <div className="account-row">
             <Avatar name={account.user.name} />
             <div>

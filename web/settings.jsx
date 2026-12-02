@@ -1,6 +1,10 @@
+import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { DetailInputs, orgLabels } from "./profile-fields";
+import { usePage, PageControls } from "./pagination";
+import { request, SearchBox } from "./shared";
 import {
   Building2,
-  ExternalLink,
   KeyRound,
   ShieldCheck,
   UserPlus,
@@ -63,7 +67,7 @@ export function SpaceModal({ call, close, onSave }) {
           <>
             <label>
               Nome do espaço
-              <input
+              <Input
                 required
                 autoFocus
                 value={name}
@@ -80,7 +84,7 @@ export function SpaceModal({ call, close, onSave }) {
         ) : (
           <label>
             Código de convite
-            <input
+            <Input
               required
               autoFocus
               value={code}
@@ -123,6 +127,16 @@ export function Settings({ call, config, reloadMe }) {
 
 function SettingsForm({ call, config, data, refresh, reloadMe }) {
   const [name, setName] = useState(data.name);
+  const [details, setDetails] = useState(data.details ?? {});
+  const [passwords, setPasswords] = useState({
+    current: "",
+    password: "",
+    confirmPassword: "",
+  });
+  const [newField, setNewField] = useState({ label: "", prompt: "" });
+  const fields = useLoad(() => call("/patient-fields"), [call]);
+  const [memberSearch, setMemberSearch] = useState("");
+  const members = usePage(call, "/members", { q: memberSearch });
   const [kind, setKind] = useState(data.kind);
   const [key, setKey] = useState("");
   const [model, setModel] = useState(data.aiModel);
@@ -167,7 +181,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
               async () => {
                 await call("/settings", {
                   method: "PATCH",
-                  data: { name, kind },
+                  data: { name, kind, details },
                 });
                 await reloadMe();
                 refresh();
@@ -180,7 +194,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
             <div className="form-grid">
               <label>
                 Nome
-                <input
+                <Input
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -192,6 +206,11 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
                 <TypeSelect value={kind} onChange={setKind} />
               </label>
             </div>
+            <DetailInputs
+              labels={orgLabels}
+              values={details}
+              onChange={setDetails}
+            />
           </fieldset>
           {canEdit && (
             <div>
@@ -238,7 +257,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
             <div className="form-grid">
               <label>
                 Chave de API
-                <input
+                <Input
                   type="password"
                   autoComplete="off"
                   value={key}
@@ -265,6 +284,25 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
               <Button variant="primary" disabled={Boolean(status.key)}>
                 {status.key === "ai" ? "Validando…" : "Salvar configuração"}
               </Button>
+              {data.aiConnected && (
+                <Button
+                  type="button"
+                  disabled={Boolean(status.key)}
+                  onClick={() =>
+                    action(
+                      "ai-check",
+                      () =>
+                        call("/settings/ai/check", {
+                          method: "POST",
+                          data: {},
+                        }),
+                      "A OpenAI respondeu com o modelo configurado.",
+                    )
+                  }
+                >
+                  Testar conexão
+                </Button>
+              )}
               {data.customKey && (
                 <Button
                   type="button"
@@ -302,7 +340,13 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           </div>
         </div>
         <div className="form-panel form-stack">
-          {data.members.map((member) => (
+          <SearchBox
+            value={memberSearch}
+            onChange={setMemberSearch}
+            placeholder="Buscar membro por nome ou e-mail"
+          />
+          <ErrorBox error={members.error} />
+          {(members.value?.items ?? []).map((member) => (
             <div className="member" key={member.email}>
               <Avatar name={member.name} />
               <div>
@@ -314,6 +358,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
               </span>
             </div>
           ))}
+          <PageControls state={members} />
           {canEdit && (
             <div>
               <Button
@@ -348,27 +393,136 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           )}
         </div>
       </div>
-      <div className="panel settings-panel">
+      <Card className="panel settings-panel">
         <div className="panel-heading">
           <span className="stat-icon mint">
             <ShieldCheck size={18} />
           </span>
           <div>
-            <h2>Twenty CRM</h2>
-            <p>Os cadastros de pacientes deste espaço ficam no Twenty.</p>
+            <h2>Segurança</h2>
+            <p>Altere a senha da sua conta.</p>
           </div>
-          {config.crmUrl && canEdit && (
-            <a
-              className="button"
-              href={new URL("/objects/clinicalPatients", config.crmUrl).href}
-              target="_blank"
-              rel="noreferrer"
+        </div>
+        <form
+          className="form-stack form-panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            action(
+              "password",
+              async () => {
+                await request("/auth/password", {
+                  method: "PUT",
+                  data: passwords,
+                });
+                setPasswords({
+                  current: "",
+                  password: "",
+                  confirmPassword: "",
+                });
+              },
+              "Senha atualizada.",
+            );
+          }}
+        >
+          {Object.entries({
+            current: "Senha atual",
+            password: "Nova senha",
+            confirmPassword: "Confirmar nova senha",
+          }).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <Input
+                type="password"
+                autoComplete={
+                  key === "current" ? "current-password" : "new-password"
+                }
+                required
+                minLength={12}
+                maxLength={128}
+                value={passwords[key]}
+                onChange={(e) =>
+                  setPasswords({ ...passwords, [key]: e.target.value })
+                }
+              />
+            </label>
+          ))}
+          <div>
+            <Button variant="primary" disabled={Boolean(status.key)}>
+              Alterar senha
+            </Button>
+          </div>
+        </form>
+      </Card>
+      <Card className="panel settings-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Campos personalizados de pacientes</h2>
+            <p>
+              Defina informações que podem ser extraídas da conversa e
+              preenchidas após a aprovação.
+            </p>
+          </div>
+        </div>
+        <div className="form-panel form-stack">
+          <ErrorBox error={fields.error} />
+          {fields.value?.map((field) => (
+            <div className="member" key={field.id}>
+              <div>
+                <strong>{field.label}</strong>
+                <small>{field.prompt}</small>
+              </div>
+            </div>
+          ))}
+          {canEdit && (
+            <form
+              className="form-stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                action(
+                  "field",
+                  async () => {
+                    await call("/patient-fields", {
+                      method: "POST",
+                      data: newField,
+                    });
+                    fields.refresh();
+                    setNewField({ label: "", prompt: "" });
+                  },
+                  "Campo criado.",
+                );
+              }}
             >
-              Console do Twenty <ExternalLink size={15} />
-            </a>
+              <label>
+                Nome do campo
+                <Input
+                  required
+                  maxLength={80}
+                  value={newField.label}
+                  onChange={(e) =>
+                    setNewField({ ...newField, label: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                O que buscar na conversa
+                <Input
+                  required
+                  maxLength={240}
+                  value={newField.prompt}
+                  onChange={(e) =>
+                    setNewField({ ...newField, prompt: e.target.value })
+                  }
+                />
+              </label>
+              <div>
+                <Button variant="primary" disabled={Boolean(status.key)}>
+                  Adicionar campo
+                </Button>
+              </div>
+            </form>
           )}
         </div>
-      </div>
+      </Card>
     </div>
   );
 }

@@ -1,3 +1,11 @@
+import { Button as UIButton } from "@/components/ui/button";
+import { Badge as UIBadge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -6,7 +14,6 @@ import {
   ChevronDown,
   FileText,
   Search,
-  X,
 } from "lucide-react";
 
 export const kinds = {
@@ -14,6 +21,9 @@ export const kinds = {
   office: "Consultório",
   hospital: "Hospital",
   independent: "Médico autônomo",
+  laboratory: "Laboratório",
+  telehealth: "Teleatendimento",
+  other: "Outro",
 };
 export const statuses = {
   draft: ["Em revisão", "amber"],
@@ -109,10 +119,10 @@ export function Avatar({ name, size = "" }) {
 export function Badge({ status }) {
   const [label, color] = statuses[status] || ["—", "neutral"];
   return (
-    <span className={"badge " + color}>
+    <UIBadge variant="secondary" className={"badge " + color}>
       <i />
       {label}
-    </span>
+    </UIBadge>
   );
 }
 export function Button({
@@ -123,10 +133,14 @@ export function Button({
   ...props
 }) {
   return (
-    <button className={`button ${variant} ${className}`} {...props}>
+    <UIButton
+      variant={variant === "primary" ? "default" : "outline"}
+      className={`button ${variant} ${className}`}
+      {...props}
+    >
       {Icon && <Icon size={16} />}
       {children}
-    </button>
+    </UIButton>
   );
 }
 export function ErrorBox({ error }) {
@@ -156,38 +170,21 @@ export function Empty({ icon: Icon = FileText, title, text, children }) {
   );
 }
 export function Modal({ title, subtitle, close, children }) {
-  useEffect(() => {
-    const keydown = (event) => {
-      if (event.key === "Escape") close();
-    };
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
-  }, [close]);
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close();
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
       }}
     >
-      <section
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <header>
-          <div>
-            <h2>{title}</h2>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
-          <button className="icon-button" aria-label="Fechar" onClick={close}>
-            <X size={18} />
-          </button>
-        </header>
+      <DialogContent className="clinical-modal">
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription className={subtitle ? "" : "sr-only"}>
+          {subtitle || title}
+        </DialogDescription>
         {children}
-      </section>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 export function TypeSelect({ value, onChange }) {

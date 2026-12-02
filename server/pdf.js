@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import { sections } from "./clinical.js";
+import { intakeQuestions, sections } from "./clinical.js";
 
 export function streamPDF(res, record, patient, org) {
   const pdf = new PDFDocument({
@@ -66,6 +66,21 @@ export function streamPDF(res, record, patient, org) {
               .join(", "),
         );
     pdf.moveDown(1.2);
+  }
+  if (record.intake?.some((item) => item.text)) {
+    if (pdf.y > 650) pdf.addPage();
+    pdf
+      .moveDown()
+      .font("Helvetica-Bold")
+      .fontSize(15)
+      .fillColor("#31664f")
+      .text("Questionário de anamnese");
+    for (const [id, , question] of intakeQuestions) {
+      const entry = record.intake.find((item) => item.id === id);
+      if (!entry?.text) continue;
+      pdf.moveDown(0.7).font("Helvetica-Bold").fontSize(10).text(question);
+      pdf.moveDown(0.2).font("Helvetica").fillColor("#22282b").text(entry.text);
+    }
   }
   pdf.end();
 }

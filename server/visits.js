@@ -7,27 +7,88 @@ import {
   emptyCaptured,
   manualSegments,
   sourcesFor,
+  intakeQuestions,
 } from "./clinical.js";
 import { draft, embed, hasAI, transcribe } from "./ai.js";
-import { patient, patients } from "./crm.js";
+import { patient, patientPage } from "./crm.js";
+import { detailedPatient } from "./patient-details.js";
 import { httpError } from "./security.js";
 
 export const summaryColumns =
   'v.id,v.patient_id AS "patientId",v.title,v.created_at AS "createdAt",v.status,v.mode,v.duration,v.approved_at AS "approvedAt"';
 
-export async function listVisits(orgId, patientId) {
+export async function listVisits(
+  orgId,
+  { patientId, status, q, cursor, limit = 20 } = {},
+) {
+  let boundary = [];
+  if (cursor) {
+    try {
+      boundary = JSON.parse(Buffer.from(cursor, "base64url").toString());
+      if (
+        !Array.isArray(boundary) ||
+        !Number.isFinite(Date.parse(boundary[0])) ||
+        !/^[a-f0-9-]{36}$/i.test(boundary[1] ?? "")
+      )
+        throw new Error();
+    } catch {
+      throw httpError(422, "Página inválida.");
+    }
+  }
+  const values = [orgId];
+  const conditions = ["v.org_id=$1"];
+  const bind = (value) => "$" + values.push(value);
+  if (patientId) conditions.push("v.patient_id=" + bind(patientId));
+  if (status) conditions.push("v.status=" + bind(status));
+  if (q) {
+    const term = bind("%" + q.replace(/[\\%_]/g, "\\$&") + "%");
+    conditions.push(`(v.title ILIKE ${term} OR v.patient_name ILIKE ${term})`);
+  }
+  if (boundary.length)
+    conditions.push(
+      `(v.created_at,v.id)<(${bind(boundary[0])}::timestamptz,${bind(boundary[1])}::uuid)`,
+    );
   const { rows } = await query(
-    `SELECT ${summaryColumns} FROM geminios.visits v WHERE v.org_id=$1 AND ($2::uuid IS NULL OR v.patient_id=$2) ORDER BY v.created_at DESC LIMIT 250`,
-    [orgId, patientId ?? null],
+    `SELECT ${summaryColumns},v.patient_name AS "patientName",v.created_at::text AS boundary
+     FROM geminios.visits v WHERE ${conditions.join(" AND ")}
+     ORDER BY v.created_at DESC,v.id DESC LIMIT ${bind(limit + 1)}`,
+    values,
   );
-  return rows;
+  const next = rows.length > limit;
+  const items = rows.slice(0, limit);
+  const missing = [
+    ...new Set(
+      items.filter((item) => !item.patientName).map((item) => item.patientId),
+    ),
+  ];
+  const names = missing.length
+    ? new Map(
+        (
+          await patientPage(orgId, { ids: missing, limit: missing.length })
+        ).items.map((record) => [record.id, record.name]),
+      )
+    : new Map();
+  return {
+    items: items.map(({ boundary, ...item }) => ({
+      ...item,
+      patientName:
+        item.patientName ||
+        names.get(item.patientId) ||
+        "Paciente indisponível",
+    })),
+    next: next
+      ? Buffer.from(
+          JSON.stringify([items.at(-1).boundary, items.at(-1).id]),
+        ).toString("base64url")
+      : null,
+  };
 }
 
 export async function visit(orgId, id) {
   const {
     rows: [record],
   } = await query(
-    `SELECT ${summaryColumns},v.transcript,v.speakers,v.note,v.captured,v.revision,
+    `SELECT ${summaryColumns},v.transcript,v.speakers,v.note,v.captured,v.intake,v.revision,
     v.error,v.consent_at AS "consentAt",a.name AS reviewer,
     (v.mode='demo' OR EXISTS(SELECT 1 FROM geminios.audio file WHERE file.visit_id=v.id)) AS "hasAudio"
     FROM geminios.visits v LEFT JOIN geminios.accounts a ON a.id=v.approved_by WHERE v.org_id=$1 AND v.id=$2`,
@@ -38,7 +99,7 @@ export async function visit(orgId, id) {
 }
 
 export async function createVisit(org, user, input, file) {
-  await patient(org.id, input.patientId);
+  const person = await patient(org.id, input.patientId);
   if (input.mode !== "demo" && !hasAI(org))
     throw httpError(
       409,
@@ -57,8 +118,8 @@ export async function createVisit(org, user, input, file) {
   await transaction(async (q) => {
     await q(
       `INSERT INTO geminios.visits
-      (id,org_id,patient_id,title,created_by,consent_at,mode,duration,status,transcript,speakers,note,captured)
-      VALUES($1,$2,$3,$4,$5,now(),$6,$7,$8,$9,$10,$11,$12)`,
+      (id,org_id,patient_id,title,created_by,consent_at,mode,duration,status,transcript,speakers,note,captured,patient_name,intake)
+      VALUES($1,$2,$3,$4,$5,now(),$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [
         id,
         org.id,
@@ -72,6 +133,21 @@ export async function createVisit(org, user, input, file) {
         demo ? demoSpeakers : {},
         demo ? demoNote : null,
         demo ? { ...emptyCaptured, name: "Laura Campos" } : null,
+        person.name,
+        JSON.stringify(
+          demo
+            ? [
+                { id: "reason", text: demoNote.complaint.text, evidence: [1] },
+                {
+                  id: "onset",
+                  text: "A dor começou há três dias.",
+                  evidence: [1],
+                },
+                { id: "drug", text: demoNote.medications.text, evidence: [4] },
+                { id: "habits", text: demoNote.habits.text, evidence: [2] },
+              ]
+            : [],
+        ),
       ],
     );
     if (file)
@@ -88,7 +164,7 @@ export async function saveReview(
   org,
   id,
   user,
-  { note, speakers, revision },
+  { note, speakers, revision, intake, skipCustom },
   approve,
 ) {
   const record = await visit(org.id, id);
@@ -105,21 +181,75 @@ export async function saveReview(
     Object.keys(speakers).some((speaker) => !voiceIds.has(speaker))
   )
     throw httpError(422, "A revisão contém referências inválidas.");
+  const answers = intake ?? record.intake;
+  const allowed = new Set(intakeQuestions.map(([key]) => key));
+  if (
+    new Set(answers.map((entry) => entry.id)).size !== answers.length ||
+    answers.some(
+      (entry) =>
+        !allowed.has(entry.id) || entry.evidence.some((id) => !ids.has(id)),
+    )
+  ) {
+    throw httpError(422, "O questionário contém referências inválidas.");
+  }
+  const captured = record.captured?.custom ?? [];
+  const skip = skipCustom ?? record.captured?.skippedCustom ?? [];
+  if (skip.some((id) => !captured.some((item) => item.id === id)))
+    throw httpError(422, "Campo personalizado inválido.");
+  const custom = captured.filter((item) => !skip.includes(item.id));
   const sources = approve ? sourcesFor(note, record.transcript, speakers) : [];
+  if (approve) {
+    for (const entry of answers.filter((item) => item.text)) {
+      const [, group, question] = intakeQuestions.find(
+        ([key]) => entry.id === key,
+      );
+      sources.push({
+        id: "intake-" + entry.id,
+        kind: "Questionário",
+        body: group + " / " + question + " — " + entry.text,
+        start:
+          record.transcript.find((part) => part.id === entry.evidence[0])
+            ?.start ?? null,
+      });
+    }
+  }
   await transaction(async (q) => {
     const { rowCount } = await q(
-      `UPDATE geminios.visits SET note=$3,speakers=$4,revision=revision+1,
+      `UPDATE geminios.visits SET note=$3,speakers=$4,intake=$8,captured=CASE WHEN captured IS NULL THEN NULL ELSE captured || jsonb_build_object('skippedCustom',$9::jsonb) END,revision=revision+1,
       status=CASE WHEN $7 THEN 'approved' ELSE status END, approved_at=CASE WHEN $7 THEN now() ELSE NULL END,
       approved_by=CASE WHEN $7 THEN $6::uuid ELSE NULL END WHERE org_id=$1 AND id=$2 AND status='draft' AND revision=$5`,
-      [org.id, id, note, speakers, revision, user.id, approve],
+      [
+        org.id,
+        id,
+        note,
+        speakers,
+        revision,
+        user.id,
+        approve,
+        JSON.stringify(answers),
+        JSON.stringify(skip),
+      ],
     );
     if (!rowCount) throw httpError(409, "O rascunho mudou. Reabra a consulta.");
-    for (const source of sources) {
+    if (approve && custom.length) {
+      const values = Object.fromEntries(
+        custom.map(({ id, text }) => [id, text]),
+      );
       await q(
-        "INSERT INTO geminios.sources(visit_id,source_id,kind,body,starts_at) VALUES($1,$2,$3,$4,$5)",
-        [id, source.id, source.kind, source.body, source.start],
+        `INSERT INTO geminios.patient_details(org_id,patient_id,custom_values)
+         SELECT $1,$2,COALESCE(jsonb_object_agg(f.id::text,j.value),'{}') FROM jsonb_each_text($3::jsonb) j
+         JOIN geminios.patient_fields f ON f.org_id=$1 AND f.id::text=j.key
+         ON CONFLICT(org_id,patient_id) DO UPDATE SET custom_values=EXCLUDED.custom_values ||
+         (SELECT COALESCE(jsonb_object_agg(key,value),'{}') FROM jsonb_each_text(geminios.patient_details.custom_values) WHERE value <> '')`,
+        [org.id, record.patientId, values],
       );
     }
+    if (sources.length)
+      await q(
+        `INSERT INTO geminios.sources(visit_id,source_id,kind,body,starts_at)
+      SELECT $1,x.id,x.kind,x.body,x.start FROM jsonb_to_recordset($2::jsonb) AS x(id text,kind text,body text,start numeric)`,
+        [id, JSON.stringify(sources)],
+      );
   });
   if (approve && hasAI(org))
     indexVisit(org, id, sources).catch(() =>
@@ -174,7 +304,7 @@ async function work() {
     lease_until=now()+interval '9 minutes', attempts=attempts+1 WHERE id=(
       SELECT id FROM geminios.visits WHERE (status='queued' OR (status='processing' AND lease_until<now()))
       ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
-    ) RETURNING id,org_id,mode,transcript,attempts`,
+    ) RETURNING id,org_id,mode,transcript,attempts,patient_id`,
     [lease],
   );
   if (!job) return;
@@ -205,11 +335,16 @@ async function work() {
         [job.id, lease, JSON.stringify(transcript)],
       );
     }
-    const { note, captured, speakers } = await draft(org, transcript);
+    const person = await detailedPatient(org.id, job.patient_id);
+    const { note, captured, speakers, intake } = await draft(
+      org,
+      transcript,
+      person.fields,
+    );
     await query(
-      `UPDATE geminios.visits SET status='draft',note=$3,captured=$4,speakers=$5,lease=NULL,lease_until=NULL
+      `UPDATE geminios.visits SET status='draft',note=$3,captured=$4,speakers=$5,intake=$6,lease=NULL,lease_until=NULL
       WHERE id=$1 AND lease=$2`,
-      [job.id, lease, note, captured, speakers],
+      [job.id, lease, note, captured, speakers, JSON.stringify(intake)],
     );
   } catch (error) {
     await query(
@@ -245,11 +380,21 @@ export function startWorker() {
 }
 
 export async function overview(org) {
-  const [records, visits] = await Promise.all([
-    patients(org.id),
-    listVisits(org.id),
+  const [records, visits, activity] = await Promise.all([
+    patientPage(org.id, { limit: 1 }),
+    listVisits(org.id, { limit: 8 }),
+    query(
+      `WITH days AS (
+      SELECT (timezone('America/Maceio',now())::date - days_ago)::date AS day FROM generate_series(6,0,-1) AS g(days_ago)
+    )
+    SELECT days.day::text AS day, count(v.id)::int AS total
+      FROM days LEFT JOIN geminios.visits v ON v.org_id=$1
+      AND v.created_at >= (days.day::timestamp AT TIME ZONE 'America/Maceio')
+      AND v.created_at < ((days.day+1)::timestamp AT TIME ZONE 'America/Maceio')
+      GROUP BY days.day ORDER BY days.day`,
+      [org.id],
+    ),
   ]);
-  const names = new Map(records.map((p) => [p.id, p.name]));
   const {
     rows: [counts],
   } = await query(
@@ -259,11 +404,8 @@ export async function overview(org) {
     [org.id],
   );
   return {
-    patients: records,
-    visits: visits.map((item) => ({
-      ...item,
-      patientName: names.get(item.patientId) ?? "Paciente indisponível",
-    })),
-    counts: { ...counts, patients: records.length },
+    activity: activity.rows,
+    visits: visits.items,
+    counts: { ...counts, patients: records.total ?? records.items.length },
   };
 }
