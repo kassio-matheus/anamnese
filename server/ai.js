@@ -165,13 +165,18 @@ export async function transcribe(org, audio, mode) {
       }))
       .filter((segment) => segment.text);
   }
-  return (result.text.match(/.{1,1200}/gu) ?? []).map((text, id) => ({
-    id,
-    text,
-    speaker: "Voz 1",
-    start: null,
-    end: null,
-  }));
+  const sentences = new Intl.Segmenter("pt-BR", {
+    granularity: "sentence",
+  }).segment(result.text);
+  return Array.from(sentences, ({ segment }) => segment.trim())
+    .filter(Boolean)
+    .map((text, id) => ({
+      id,
+      text,
+      speaker: "Voz 1",
+      start: null,
+      end: null,
+    }));
 }
 
 const draftSchema = z.object({

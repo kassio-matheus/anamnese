@@ -429,6 +429,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
   const [person, setPerson] = useState(null);
   const [note, setNote] = useState(null),
     [speakers, setSpeakers] = useState({});
+  const [speakerOverrides, setSpeakerOverrides] = useState({});
   const [intake, setIntake] = useState([]);
   const [skipCustom, setSkipCustom] = useState([]);
   const [section, setSection] = useState(config.sections[0][0]);
@@ -458,6 +459,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
       setIntake(record.intake ?? []);
       setSkipCustom(record.captured?.skippedCustom ?? []);
       setSpeakers(record.speakers);
+      setSpeakerOverrides(record.speakerOverrides ?? {});
     }
   }, [record]);
   useEffect(() => {
@@ -481,11 +483,16 @@ export function Consultation({ id, call, base, go, config, startAt }) {
     try {
       const path = "/visits/" + id + "/" + action;
       const result = await call(path, {
-        method: action === "review" ? "PATCH" : "POST",
+        method: ["review", "speakers"].includes(action) ? "PATCH" : "POST",
         data:
           action === "retry"
             ? {}
-            : { note, speakers, intake, skipCustom, revision: record.revision },
+            : {
+                speakers,
+                speakerOverrides,
+                revision: record.revision,
+                ...(action === "speakers" ? {} : { note, intake, skipCustom }),
+              },
       });
       state.replace(result);
       setStatus({ error: "", pending: false, action });
@@ -508,6 +515,26 @@ export function Consultation({ id, call, base, go, config, startAt }) {
     );
   const approved = record.status === "approved";
   const canEdit = record.status === "draft";
+  const voices = [
+    ...new Set((record.transcript ?? []).map((part) => part.speaker)),
+  ];
+  const voiceName = (voice) => "Voz " + (voices.indexOf(voice) + 1);
+  const voiceDescription = (voice) =>
+    voiceName(voice) + (speakers[voice] ? " · " + speakers[voice] : "");
+  const canEditVoices = canEdit || approved;
+  const voicesChanged =
+    JSON.stringify(record.speakers) !== JSON.stringify(speakers) ||
+    JSON.stringify(record.speakerOverrides ?? {}) !==
+      JSON.stringify(speakerOverrides);
+  function changeSpeaker(part, value) {
+    const next = { ...speakerOverrides };
+    if (!value) delete next[part.id];
+    else if (value.startsWith("voice:"))
+      next[part.id] = { voice: value.slice(6) };
+    else next[part.id] = { role: value.slice(5) };
+    setSpeakerOverrides(next);
+  }
+
   const capture = Object.fromEntries(
     Object.entries(record.captured || {}).filter(
       ([key, value]) =>
@@ -825,7 +852,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
               <div className="panel-heading">
                 <div>
                   <h2>Transcrição</h2>
-                  <p>Falas e trechos da consulta</p>
+                  <p>Escute o trecho e escolha quem falou.</p>
                 </div>
                 <AudioLines size={20} />
               </div>
@@ -841,69 +868,127 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                   />
                 </div>
               )}
-              <div className="speaker-list">
-                {[...new Set(record.transcript.map((p) => p.speaker))].map(
-                  (voice) => (
+              <details className="voice-defaults">
+                <summary>Papéis das vozes detectadas</summary>
+                <p>
+                  Atribua um papel à voz inteira. Para corrigir apenas uma fala,
+                  use o seletor naquele trecho.
+                </p>
+                <div className="speaker-list">
+                  {voices.map((voice) => (
                     <label key={voice}>
                       <Avatar name={voice} />
-                      <span>Voz {voice.replace(/^Voz /, "")}</span>
-                      {canEdit ? (
-                        <select
-                          value={speakers[voice] || "Não identificado"}
-                          onChange={(e) =>
-                            setSpeakers({
-                              ...speakers,
-                              [voice]: e.target.value,
-                            })
-                          }
-                        >
-                          {config.roles.map((role) => (
-                            <option key={role}>{role}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <small>{speakers[voice] || "Não identificado"}</small>
-                      )}
+                      <span>{voiceName(voice)}</span>
+                      <select
+                        value={speakers[voice] ?? "Não identificado"}
+                        disabled={!canEditVoices || status.pending}
+                        onChange={(e) =>
+                          setSpeakers({ ...speakers, [voice]: e.target.value })
+                        }
+                      >
+                        {config.roles.map((role) => (
+                          <option key={role}>{role}</option>
+                        ))}
+                      </select>
                     </label>
-                  ),
-                )}
-              </div>
+                  ))}
+                </div>
+              </details>
+              {(voicesChanged || status.action === "speakers") && (
+                <div className="voice-save">
+                  {voicesChanged ? (
+                    <Button
+                      variant="primary"
+                      icon={Save}
+                      disabled={status.pending}
+                      onClick={() => save(approved ? "speakers" : "review")}
+                    >
+                      {status.pending ? "Salvando…" : "Salvar correções"}
+                    </Button>
+                  ) : (
+                    !status.pending && (
+                      <span role="status">Vozes atualizadas.</span>
+                    )
+                  )}
+                </div>
+              )}
               <div className="transcript">
-                {record.transcript.map((part) => (
-                  <article
-                    key={part.id}
-                    className={attached === part.id ? "highlighted" : ""}
-                  >
-                    <div>
-                      <strong>
-                        {speakers[part.speaker] || "Voz " + part.speaker}
-                      </strong>
-                      {record.hasAudio && part.start != null && (
+                {record.transcript.map((part, index) => {
+                  const assignment = speakerOverrides[part.id];
+                  const current = assignment?.voice
+                    ? "voice:" + assignment.voice
+                    : assignment?.role
+                      ? "role:" + assignment.role
+                      : "";
+                  return (
+                    <article
+                      key={part.id}
+                      className={attached === part.id ? "highlighted" : ""}
+                    >
+                      <div>
+                        {canEditVoices ? (
+                          <select
+                            className="utterance-speaker"
+                            aria-label={"Voz da fala " + (index + 1)}
+                            value={current}
+                            disabled={status.pending}
+                            onChange={(e) =>
+                              changeSpeaker(part, e.target.value)
+                            }
+                          >
+                            <option value="">
+                              {voiceDescription(part.speaker)} (detectada)
+                            </option>
+                            <optgroup label="Atribuir a outra voz">
+                              {voices
+                                .filter((v) => v !== part.speaker)
+                                .map((v) => (
+                                  <option key={v} value={"voice:" + v}>
+                                    {voiceDescription(v)}
+                                  </option>
+                                ))}
+                            </optgroup>
+                            <optgroup label="Definir papel só nesta fala">
+                              {config.roles.map((role) => (
+                                <option key={role} value={"role:" + role}>
+                                  {role}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        ) : (
+                          <strong>{voiceDescription(part.speaker)}</strong>
+                        )}
+                        {current && (
+                          <small className="voice-edited">Corrigida</small>
+                        )}
+                        {record.hasAudio && part.start != null && (
+                          <button
+                            className="timecode"
+                            onClick={() => {
+                              setAttached(part.id);
+                              seek(part.start);
+                            }}
+                          >
+                            <Play size={11} />
+                            {time(part.start)}
+                          </button>
+                        )}
+                      </div>
+                      <p>{part.text}</p>
+                      {canEdit && (
                         <button
-                          className="timecode"
-                          onClick={() => {
-                            setAttached(part.id);
-                            seek(part.start);
-                          }}
+                          onClick={() => toggleEvidence(part.id)}
+                          className="link evidence-action"
                         >
-                          <Play size={11} />
-                          {time(part.start)}
+                          {note[section].evidence.includes(part.id)
+                            ? "Remover vínculo"
+                            : "Vincular à seção"}
                         </button>
                       )}
-                    </div>
-                    <p>{part.text}</p>
-                    {canEdit && (
-                      <button
-                        onClick={() => toggleEvidence(part.id)}
-                        className="link evidence-action"
-                      >
-                        {note[section].evidence.includes(part.id)
-                          ? "Remover vínculo"
-                          : "Vincular à seção"}
-                      </button>
-                    )}
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -28,6 +28,7 @@ import { detailedPatient, fieldsFor, savePatient } from "./patient-details.js";
 import { hasAI, verifyKey, keyFor, transcribe } from "./ai.js";
 import {
   createVisit,
+  correctApprovedSpeakers,
   downloadPDF,
   listVisits,
   overview,
@@ -44,6 +45,7 @@ import {
   noteSchema,
   roles,
   sections,
+  speakerOverridesInput,
 } from "./clinical.js";
 import { ask } from "./assistant.js";
 
@@ -92,7 +94,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.4.0" });
+  res.json({ status: "ok", version: "0.4.1" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -348,13 +350,26 @@ org.delete("/visits/:visitId", writeThrottle, async (req, res) => {
 org.post("/visits/:visitId/retry", writeThrottle, async (req, res) =>
   res.json(await retryVisit(req.org, visitId(req))),
 );
-const reviewInput = z.object({
+const speakerInput = z.object({
+  speakers: z.record(z.string().max(100), z.enum(roles)),
+  speakerOverrides: speakerOverridesInput,
+  revision: z.number().int().nonnegative(),
+});
+const reviewInput = speakerInput.extend({
+  speakerOverrides: speakerOverridesInput.optional(),
   note: noteSchema,
   intake: z.array(intakeEntry).max(20).optional(),
   skipCustom: z.array(uuid).max(50).optional(),
-  speakers: z.record(z.string().max(100), z.enum(roles)),
-  revision: z.number().int().nonnegative(),
 });
+org.patch("/visits/:visitId/speakers", writeThrottle, async (req, res) =>
+  res.json(
+    await correctApprovedSpeakers(
+      req.org,
+      visitId(req),
+      speakerInput.parse(req.body),
+    ),
+  ),
+);
 org.patch("/visits/:visitId/review", async (req, res) =>
   res.json(
     await saveReview(

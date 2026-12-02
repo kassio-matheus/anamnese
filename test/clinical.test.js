@@ -55,3 +55,22 @@ test("organization keys are randomized and authenticated at rest", () => {
     else process.env.APP_ENCRYPTION_KEY = previous;
   }
 });
+
+test("a voice correction applies only to its utterance and preserves timestamps", () => {
+  const sources = sourcesFor(demoNote, demoSegments, demoSpeakers, {
+    1: { voice: "C" },
+    3: { role: "Paciente" },
+  });
+  const changed = sources.find(({ id }) => id === "segment-1");
+  assert.match(changed.body, /^Acompanhante — A dor/);
+  assert.equal(changed.start, 4);
+  assert.match(
+    sources.find(({ id }) => id === "segment-3").body,
+    /^Paciente — Usou/,
+  );
+  assert.match(
+    sources.find(({ id }) => id === "segment-4").body,
+    /^Paciente — Tomei/,
+  );
+  assert.equal(demoSegments[1].speaker, "B");
+});

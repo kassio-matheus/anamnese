@@ -89,14 +89,10 @@ const definitions = {
     }),
   ],
   espaco: [
-    "Consulte contagens, atividade semanal, dados da organização, conta atual, modelo da IA, campos personalizados e ajuda da plataforma.",
+    "Consulte contagens, atividade semanal, dados da organização, modelo da IA, campos personalizados e ajuda da plataforma.",
     z.object({
       recurso: z.enum(["atividade", "organizacao", "campos", "ajuda"]),
     }),
-  ],
-  equipe: [
-    "Pesquise integrantes deste espaço pelo nome ou e-mail e consulte papéis.",
-    z.object({ q: term, ...paging }),
   ],
   preparar_paciente: [
     "Prepare cadastro ou alteração solicitada. Em atualização use patientId real e apenas campos explicitamente pedidos. Campos customizados usam fieldId real de espaco(campos).",
@@ -109,10 +105,6 @@ const definitions = {
       visitId: uuid.optional(),
       patientId: uuid.optional(),
     }),
-  ],
-  meus_espacos: [
-    "Liste espaços aos quais o usuário tem acesso e seu papel por espaço.",
-    z.object({ q: term, ...paging }),
   ],
   buscar_campos: [
     "Encontre pacientes por um valor em dados complementares como profissão, convênio ou campo personalizado.",
@@ -221,20 +213,6 @@ export async function runTool(name, input, { org, user, scoped }) {
       return { items: await clinicalSources(org, patientId, a.termos, true) };
     case "ler_consulta":
       return visitSources(org.id, a.visitId, scoped, a.offset, a.termos);
-    case "equipe": {
-      const { rows } = await query(
-        `SELECT a.name,a.email,m.role FROM geminios.memberships m JOIN geminios.accounts a ON a.id=m.user_id WHERE m.org_id=$1 AND (strpos(lower(a.name),lower($2))>0 OR strpos(a.email,lower($2))>0) AND a.email>$3 ORDER BY a.email LIMIT $4`,
-        [org.id, a.q || "", a.cursor || "", a.limit + 1],
-      );
-      return {
-        items: rows.slice(0, a.limit).map((m) => ({
-          target: "/configuracoes",
-          kind: "Equipe",
-          body: [m.name, m.email, m.role].join(" · "),
-        })),
-        next: rows.length > a.limit ? rows[a.limit - 1].email : null,
-      };
-    }
     case "espaco": {
       if (a.recurso === "ajuda") return { items: guidance };
       if (a.recurso === "campos")
@@ -261,7 +239,6 @@ export async function runTool(name, input, { org, user, scoped }) {
               modelo: org.ai_model,
               iaConectada: hasAI(org),
               profissional: user.name,
-              email: user.email,
               papel: org.role,
             };
       return {
@@ -276,25 +253,6 @@ export async function runTool(name, input, { org, user, scoped }) {
             ),
           },
         ],
-      };
-    }
-    case "meus_espacos": {
-      const { rows } = await query(
-        `SELECT o.id,o.name,o.kind,m.role FROM geminios.organizations o JOIN geminios.memberships m ON m.org_id=o.id WHERE m.user_id=$1 AND strpos(lower(o.name),lower($2))>0 AND ($3::uuid IS NULL OR o.id>$3) ORDER BY o.id LIMIT $4`,
-        [
-          user.id,
-          a.q || "",
-          a.cursor ? uuid.parse(a.cursor) : null,
-          a.limit + 1,
-        ],
-      );
-      return {
-        items: rows.slice(0, a.limit).map((r) => ({
-          target: "/",
-          kind: "Espaço",
-          body: [r.name, r.kind, r.role].join(" · "),
-        })),
-        next: rows.length > a.limit ? rows[a.limit - 1].id : null,
       };
     }
     case "buscar_campos": {

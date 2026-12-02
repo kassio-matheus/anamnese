@@ -7,6 +7,7 @@ import {
   emptyCaptured,
   manualSegments,
   sourcesFor,
+  transcriptSources,
   intakeQuestions,
 } from "./clinical.js";
 import { draft, embed, hasAI, transcribe } from "./ai.js";
@@ -89,7 +90,7 @@ export async function visit(orgId, id, q = query) {
   const {
     rows: [record],
   } = await q(
-    `SELECT ${summaryColumns},v.transcript,v.speakers,v.note,v.captured,v.intake,v.revision,v.patient_name AS "patientName",
+    `SELECT ${summaryColumns},v.transcript,v.speakers,v.speaker_overrides AS "speakerOverrides",v.note,v.captured,v.intake,v.revision,v.patient_name AS "patientName",
     v.error,v.consent_at AS "consentAt",a.name AS reviewer,
     (v.mode='demo' OR EXISTS(SELECT 1 FROM geminios.audio file WHERE file.visit_id=v.id)) AS "hasAudio"
     FROM geminios.visits v LEFT JOIN geminios.accounts a ON a.id=v.approved_by WHERE v.org_id=$1 AND v.id=$2`,
@@ -197,11 +198,66 @@ export async function createVisit(org, user, input, file) {
   return visit(org.id, id);
 }
 
+function validateSpeakers(transcript, speakers, overrides) {
+  const voices = new Set(transcript.map((part) => part.speaker));
+  const ids = new Set(transcript.map((part) => String(part.id)));
+  if (
+    Object.keys(speakers).some((voice) => !voices.has(voice)) ||
+    Object.entries(overrides).some(
+      ([id, correction]) =>
+        !ids.has(id) || (correction.voice && !voices.has(correction.voice)),
+    )
+  ) {
+    throw httpError(
+      422,
+      "Há falas ou vozes que não pertencem a esta transcrição.",
+    );
+  }
+}
+
+export async function correctApprovedSpeakers(
+  org,
+  id,
+  { speakers, speakerOverrides, revision },
+) {
+  const record = await visit(org.id, id);
+  if (record.status !== "approved" || revision !== record.revision)
+    throw httpError(409, "A consulta mudou. Reabra a página para continuar.");
+  validateSpeakers(record.transcript, speakers, speakerOverrides);
+  const corrected = transcriptSources(
+    record.transcript,
+    speakers,
+    speakerOverrides,
+  );
+  const changed = await transaction(async (q) => {
+    const { rowCount } = await q(
+      "UPDATE geminios.visits SET speakers=$3,speaker_overrides=$4,revision=revision+1 WHERE org_id=$1 AND id=$2 AND status='approved' AND revision=$5",
+      [org.id, id, speakers, speakerOverrides, revision],
+    );
+    if (!rowCount)
+      throw httpError(409, "A consulta mudou. Reabra a página para continuar.");
+    const { rows } = await q(
+      `INSERT INTO geminios.sources AS existing(visit_id,source_id,kind,body,starts_at)
+       SELECT $1,x.id,x.kind,x.body,x.start FROM jsonb_to_recordset($2::jsonb) AS x(id text,kind text,body text,start numeric)
+       ON CONFLICT(visit_id,source_id) DO UPDATE SET body=EXCLUDED.body,embedding=NULL
+       WHERE existing.body IS DISTINCT FROM EXCLUDED.body
+       RETURNING source_id AS id,body`,
+      [id, JSON.stringify(corrected)],
+    );
+    return rows;
+  });
+  if (changed.length && hasAI(org))
+    indexVisit(org, id, changed).catch(() =>
+      console.warn("Indexação semântica indisponível; busca textual ativa."),
+    );
+  return visit(org.id, id);
+}
+
 export async function saveReview(
   org,
   id,
   user,
-  { note, speakers, revision, intake, skipCustom },
+  { note, speakers, revision, intake, skipCustom, speakerOverrides },
   approve,
 ) {
   const record = await visit(org.id, id);
@@ -210,12 +266,12 @@ export async function saveReview(
   if (approve && !Object.values(note).some((section) => section.text))
     throw httpError(422, "Preencha ao menos uma seção para aprovar.");
   const ids = new Set(record.transcript.map((part) => part.id));
-  const voiceIds = new Set(record.transcript.map((part) => part.speaker));
+  const overrides = speakerOverrides ?? record.speakerOverrides;
+  validateSpeakers(record.transcript, speakers, overrides);
   if (
     Object.values(note).some((entry) =>
       entry.evidence.some((id) => !ids.has(id)),
-    ) ||
-    Object.keys(speakers).some((speaker) => !voiceIds.has(speaker))
+    )
   )
     throw httpError(422, "A revisão contém referências inválidas.");
   const answers = intake ?? record.intake;
@@ -234,7 +290,9 @@ export async function saveReview(
   if (skip.some((id) => !captured.some((item) => item.id === id)))
     throw httpError(422, "Campo personalizado inválido.");
   const custom = captured.filter((item) => !skip.includes(item.id));
-  const sources = approve ? sourcesFor(note, record.transcript, speakers) : [];
+  const sources = approve
+    ? sourcesFor(note, record.transcript, speakers, overrides)
+    : [];
   if (approve) {
     for (const entry of answers.filter((item) => item.text)) {
       const [, group, question] = intakeQuestions.find(
@@ -252,7 +310,7 @@ export async function saveReview(
   }
   await transaction(async (q) => {
     const { rowCount } = await q(
-      `UPDATE geminios.visits SET note=$3,speakers=$4,intake=$8,captured=CASE WHEN captured IS NULL THEN NULL ELSE captured || jsonb_build_object('skippedCustom',$9::jsonb) END,revision=revision+1,
+      `UPDATE geminios.visits SET note=$3,speakers=$4,speaker_overrides=$10,intake=$8,captured=CASE WHEN captured IS NULL THEN NULL ELSE captured || jsonb_build_object('skippedCustom',$9::jsonb) END,revision=revision+1,
       status=CASE WHEN $7 THEN 'approved' ELSE status END, approved_at=CASE WHEN $7 THEN now() ELSE NULL END,
       approved_by=CASE WHEN $7 THEN $6::uuid ELSE NULL END WHERE org_id=$1 AND id=$2 AND status='draft' AND revision=$5`,
       [
@@ -265,6 +323,7 @@ export async function saveReview(
         approve,
         JSON.stringify(answers),
         JSON.stringify(skip),
+        overrides,
       ],
     );
     if (!rowCount) throw httpError(409, "O rascunho mudou. Reabra a consulta.");
@@ -306,8 +365,8 @@ async function indexVisit(org, id, sources) {
     await transaction(async (q) => {
       for (let index = 0; index < batch.length; index++) {
         await q(
-          "UPDATE geminios.sources SET embedding=$3 WHERE visit_id=$1 AND source_id=$2",
-          [id, batch[index].id, vectors[index]],
+          "UPDATE geminios.sources SET embedding=$3 WHERE visit_id=$1 AND source_id=$2 AND body=$4",
+          [id, batch[index].id, vectors[index], batch[index].body],
         );
       }
     });

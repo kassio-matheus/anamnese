@@ -2252,3 +2252,93 @@ th svg {
   align-items: center;
   gap: 8px;
 }
+
+/* Settings cards use the same header, form and action spacing. */
+.settings-page {
+  container-type: inline-size;
+}
+.settings-panel[data-slot="card"] {
+  padding: 0;
+  gap: 0;
+}
+.settings-page .panel-heading {
+  align-items: flex-start;
+}
+.settings-page .form-panel,
+.settings-page fieldset,
+.settings-page input,
+.settings-page select {
+  min-width: 0;
+}
+.settings-page .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings-field {
+  overflow-wrap: anywhere;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.settings-field p {
+  margin-top: 3px;
+  color: var(--muted);
+}
+@container (max-width: 490px) {
+  .settings-page .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page .form-panel {
+    padding: 14px;
+  }
+  .settings-actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+.voice-defaults {
+  padding: 10px 13px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.voice-defaults summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.voice-defaults p {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.voice-defaults .speaker-list {
+  padding-inline: 0;
+}
+.utterance-speaker {
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 7px;
+  border: 1px solid #cfded7;
+  border-radius: 6px;
+  background: white;
+  color: var(--ink);
+  font-size: 12px;
+}
+.transcript article > div {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.transcript .timecode {
+  margin-left: auto;
+}
+.voice-edited,
+.voice-save {
+  font-size: 11px;
+  color: var(--green);
+}
+.voice-save {
+  padding: 10px 13px;
+}

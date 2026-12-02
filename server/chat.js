@@ -1,4 +1,4 @@
-import { sections, intakeQuestions } from "./clinical.js";
+import { sections, intakeQuestions, transcriptSources } from "./clinical.js";
 import { httpError } from "./security.js";
 import { query } from "./db.js";
 import { patientPage } from "./crm.js";
@@ -31,7 +31,7 @@ export const guidance = [
   {
     kind: "Ajuda",
     target: "/configuracoes",
-    body: "Configurações: administradores podem definir dados da organização, adicionar campos personalizados, configurar e testar a OpenAI e convidar colegas. A seção Segurança permite alterar a própria senha.",
+    body: "Configurações: administradores podem definir dados da organização, adicionar campos personalizados, configurar e testar a OpenAI.",
   },
   {
     kind: "Ajuda",
@@ -184,12 +184,14 @@ export async function visitSources(orgId, id, scoped, offset = 0, term = "") {
           entry.text,
         starts_at: transcript.find((s) => s.id === entry.evidence?.[0])?.start,
       })),
-    ...transcript.map((s) => ({
-      ...base,
-      kind: label + " · Transcrição",
-      starts_at: s.start,
-      body: (row.speakers[s.speaker] || s.speaker) + " — " + s.text,
-    })),
+    ...transcriptSources(transcript, row.speakers, row.speakerOverrides).map(
+      (source) => ({
+        ...base,
+        kind: label + " · Transcrição",
+        starts_at: source.start,
+        body: source.body,
+      }),
+    ),
   ];
   return sourcePage(sources, offset, term);
 }

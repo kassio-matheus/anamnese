@@ -117,7 +117,28 @@ export function manualSegments(text) {
     }))
     .filter((part) => part.text);
 }
-export function sourcesFor(note, segments, speakers) {
+export const speakerOverridesInput = z.record(
+  z.string().regex(/^(0|[1-9]\d*)$/),
+  z.union([
+    z.object({ voice: z.string().min(1).max(100) }).strict(),
+    z.object({ role: z.enum(roles) }).strict(),
+  ]),
+);
+
+export function transcriptSources(segments, speakers, overrides = {}) {
+  return segments.map((part) => {
+    const correction = overrides[part.id];
+    const voice = correction?.voice ?? part.speaker;
+    return {
+      id: "segment-" + part.id,
+      kind: "Transcrição",
+      body: (correction?.role ?? speakers[voice] ?? voice) + " — " + part.text,
+      start: part.start,
+    };
+  });
+}
+
+export function sourcesFor(note, segments, speakers, overrides) {
   const reports = sections.flatMap(([id, label]) => {
     const entry = note[id];
     if (!entry.text) return [];
@@ -133,13 +154,7 @@ export function sourcesFor(note, segments, speakers) {
       },
     ];
   });
-  const dialogue = segments.map((part) => ({
-    id: "segment-" + part.id,
-    kind: "Transcrição",
-    body: (speakers[part.speaker] || part.speaker) + " — " + part.text,
-    start: part.start,
-  }));
-  return [...reports, ...dialogue];
+  return [...reports, ...transcriptSources(segments, speakers, overrides)];
 }
 
 export const intakeQuestions = [

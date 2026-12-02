@@ -42,10 +42,6 @@ export const initialize = () =>
     CREATE TABLE IF NOT EXISTS geminios.sessions (
       token_hash text PRIMARY KEY, user_id uuid REFERENCES geminios.accounts NOT NULL, expires_at timestamptz NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS geminios.invites (
-      token_hash text PRIMARY KEY, org_id uuid REFERENCES geminios.organizations NOT NULL,
-      expires_at timestamptz NOT NULL, used_at timestamptz
-    );
     CREATE TABLE IF NOT EXISTS geminios.visits (
       id uuid PRIMARY KEY, org_id uuid REFERENCES geminios.organizations NOT NULL,
       patient_id uuid NOT NULL, title text NOT NULL, created_by uuid REFERENCES geminios.accounts NOT NULL,
@@ -76,6 +72,7 @@ export const initialize = () =>
     );
     CREATE EXTENSION IF NOT EXISTS pg_trgm;
     ALTER TABLE geminios.organizations ADD COLUMN IF NOT EXISTS details jsonb NOT NULL DEFAULT '{}';
+    ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS speaker_overrides jsonb NOT NULL DEFAULT '{}';
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS intake jsonb NOT NULL DEFAULT '[]';
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS patient_name text;
     CREATE TABLE IF NOT EXISTS geminios.patient_details (
@@ -87,11 +84,6 @@ export const initialize = () =>
       id uuid PRIMARY KEY, org_id uuid REFERENCES geminios.organizations NOT NULL,
       label text NOT NULL, prompt text NOT NULL, UNIQUE(org_id,label)
     );
-    CREATE TABLE IF NOT EXISTS geminios.password_resets (
-      token_hash text PRIMARY KEY, user_id uuid REFERENCES geminios.accounts NOT NULL,
-      expires_at timestamptz NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS password_resets_user ON geminios.password_resets(user_id);
     CREATE INDEX IF NOT EXISTS visits_title_search ON geminios.visits USING gin(title gin_trgm_ops);
     CREATE INDEX IF NOT EXISTS visits_name_search ON geminios.visits USING gin(patient_name gin_trgm_ops);
     CREATE INDEX IF NOT EXISTS visits_cursor ON geminios.visits(org_id,created_at DESC,id DESC);

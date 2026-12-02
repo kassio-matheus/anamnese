@@ -1,7 +1,7 @@
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { DetailInputs, orgLabels } from "./profile-fields";
-import { Building2, KeyRound } from "lucide-react";
+import { Building2, KeyRound, ListPlus } from "lucide-react";
 import { useState } from "react";
 import { Button, ErrorBox, Loading, TypeSelect, useLoad } from "./shared";
 
@@ -44,7 +44,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
     }
   }
   return (
-    <div className="page narrow">
+    <div className="page narrow settings-page">
       <div className="page-heading">
         <div>
           <h1>Configurações</h1>
@@ -56,7 +56,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
       </div>
       <ErrorBox error={status.error} />
       {status.message && <div className="notice success">{status.message}</div>}
-      <div className="panel settings-panel">
+      <Card className="panel settings-panel">
         <div className="panel-heading">
           <span className="stat-icon mint">
             <Building2 size={18} />
@@ -107,15 +107,15 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
             />
           </fieldset>
           {canEdit && (
-            <div>
+            <div className="settings-actions">
               <Button variant="primary" disabled={Boolean(status.key)}>
                 Salvar organização
               </Button>
             </div>
           )}
         </form>
-      </div>
-      <div className="panel settings-panel">
+      </Card>
+      <Card className="panel settings-panel">
         <div className="panel-heading">
           <span className="stat-icon lilac">
             <KeyRound size={18} />
@@ -174,7 +174,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
             </div>
           </fieldset>
           {canEdit && (
-            <div className="row-actions">
+            <div className="settings-actions">
               <Button variant="primary" disabled={Boolean(status.key)}>
                 {status.key === "ai" ? "Validando…" : "Salvar configuração"}
               </Button>
@@ -222,9 +222,12 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
             </div>
           )}
         </form>
-      </div>
+      </Card>
       <Card className="panel settings-panel">
         <div className="panel-heading">
+          <span className="stat-icon sand">
+            <ListPlus size={18} />
+          </span>
           <div>
             <h2>Campos personalizados de pacientes</h2>
             <p>
@@ -236,10 +239,10 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
         <div className="form-panel form-stack">
           <ErrorBox error={fields.error} />
           {fields.value?.map((field) => (
-            <div className="member" key={field.id}>
+            <div className="settings-field" key={field.id}>
               <div>
                 <strong>{field.label}</strong>
-                <small>{field.prompt}</small>
+                <p>{field.prompt}</p>
               </div>
             </div>
           ))}
@@ -284,7 +287,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
                   }
                 />
               </label>
-              <div>
+              <div className="settings-actions">
                 <Button variant="primary" disabled={Boolean(status.key)}>
                   Adicionar campo
                 </Button>
