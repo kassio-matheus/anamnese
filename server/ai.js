@@ -11,9 +11,11 @@ import {
 } from "./clinical.js";
 import { httpError, unseal } from "./security.js";
 
-export const keyFor = (org) =>
-  org.ai_key ? unseal(org.ai_key) : org.demoApiKey || process.env.OPENAI_API_KEY;
-export const hasAI = (org) => Boolean(org.ai_key || process.env.OPENAI_API_KEY);
+export const keyFor = (org) => {
+  const encrypted = org.ai_key || org.demoAI?.encrypted;
+  return encrypted ? unseal(encrypted) : org.demoAI?.key || process.env.OPENAI_API_KEY;
+};
+export const hasAI = (org) => Boolean(org.ai_key || org.demoAI || process.env.OPENAI_API_KEY);
 
 async function openai(path, key, body, timeout = 90000, signal) {
   if (!key) throw httpError(409, "Configure a chave OpenAI em Configurações.");
@@ -400,7 +402,7 @@ export async function embed(org, items) {
     .map((entry) => entry.embedding);
 }
 
-export function assistantTurn(org, input, tools, instructions, signal, maxOutput = 2200) {
+export function assistantTurn(org, input, tools, instructions, signal) {
   return openai(
     "responses",
     keyFor(org),
@@ -411,7 +413,7 @@ export function assistantTurn(org, input, tools, instructions, signal, maxOutput
       instructions,
       tools,
       include: ["reasoning.encrypted_content"],
-      max_output_tokens: maxOutput,
+      max_output_tokens: 2200,
       parallel_tool_calls: false,
       text: {
         format: {

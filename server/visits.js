@@ -12,6 +12,7 @@ import {
   intakeQuestions,
 } from "./clinical.js";
 import { draft, embed, hasAI, transcribe } from "./ai.js";
+import { withDemoAI } from "./demo-assistant.js";
 import { patient, patientPage } from "./crm.js";
 import { detailedPatient } from "./patient-details.js";
 import { httpError } from "./security.js";
@@ -476,6 +477,7 @@ async function work() {
     } = await query("SELECT * FROM geminios.organizations WHERE id=$1", [
       job.org_id,
     ]);
+    await withDemoAI(org);
     let transcript = job.transcript;
     if (!transcript) {
       const {

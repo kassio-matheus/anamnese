@@ -1,47 +1,27 @@
 import { hasAI } from "./ai.js";
-import { query, transaction } from "./db.js";
+import { query } from "./db.js";
 import { uuid } from "./inputs.js";
-import { httpError } from "./security.js";
 
-const model = "gpt-4.1-mini";
-const day = "(now() AT TIME ZONE 'America/Maceio')::date";
-const limits = { browser: 15, total: 120 };
-
-export async function demoAssistantProvider(user, org) {
-  if (!user.demo || hasAI(org)) return null;
-  if (process.env.DEMO_OPENAI_API_KEY)
-    return { demoApiKey: process.env.DEMO_OPENAI_API_KEY, ai_model: model };
+export async function withDemoAI(org) {
+  if (hasAI(org)) return org;
+  const key = process.env.DEMO_OPENAI_API_KEY;
   const source = uuid.safeParse(process.env.DEMO_OPENAI_SOURCE_WORKSPACE);
-  if (!source.success) return null;
+  if (!key && !source.success) return org;
   const {
-    rows: [provider],
+    rows: [demo],
   } = await query(
-    "SELECT ai_key FROM geminios.organizations WHERE id=$1 AND ai_key IS NOT NULL",
-    [source.data],
+    `SELECT sponsor.ai_key AS encrypted
+     FROM geminios.memberships m
+     JOIN geminios.accounts account ON account.id=m.user_id
+     LEFT JOIN geminios.organizations sponsor ON sponsor.id=$2
+     WHERE m.org_id=$1 AND m.role='owner'
+       AND account.email LIKE '%@workspace.geminesis.invalid'
+     LIMIT 1`,
+    [org.id, source.success ? source.data : null],
   );
-  return provider ? { ...provider, ai_model: model } : null;
-}
-
-export async function reserveDemoAssistant(userId, units) {
-  await transaction(async (q) => {
-    for (const [scope, limit] of [
-      [userId, limits.browser],
-      ["all", limits.total],
-    ]) {
-      const { rowCount } = await q(
-        `INSERT INTO geminios.demo_assistant_usage AS usage(day,scope,units)
-         VALUES(${day},$1,$2)
-         ON CONFLICT(day,scope) DO UPDATE SET units=usage.units+EXCLUDED.units
-         WHERE usage.units+EXCLUDED.units <= $3`,
-        [scope, units, limit],
-      );
-      if (!rowCount)
-        throw httpError(
-          429,
-          scope === "all"
-            ? "A demonstração atingiu o limite diário de IA. Você pode voltar amanhã ou usar uma chave própria em Configurações."
-            : "Você usou a cota de IA da demonstração de hoje. Volte amanhã ou use uma chave própria em Configurações.",
-        );
-    }
-  });
+  if (demo && (key || demo.encrypted))
+    Object.defineProperty(org, "demoAI", {
+      value: key ? { key } : { encrypted: demo.encrypted },
+    });
+  return org;
 }

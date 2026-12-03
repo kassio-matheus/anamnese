@@ -38,7 +38,7 @@ import {
 import { patientPage, patient } from "./crm.js";
 import { detailedPatient, fieldsFor, savePatient } from "./patient-details.js";
 import { hasAI, verifyKey, keyFor, transcribeQuestion } from "./ai.js";
-import { demoAssistantProvider, reserveDemoAssistant } from "./demo-assistant.js";
+import { withDemoAI } from "./demo-assistant.js";
 import {
   createVisit,
   correctApprovedSpeakers,
@@ -129,7 +129,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.7.2" });
+  res.json({ status: "ok", version: "0.7.3" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -153,7 +153,10 @@ app.post("/api/workspace", throttle(60000, 45), async (req, res) =>
 );
 
 const org = express.Router({ mergeParams: true });
-app.use("/api/orgs/:orgId", account, organization, org);
+app.use("/api/orgs/:orgId", account, organization, async (req, res, next) => {
+  if (req.user.demo) await withDemoAI(req.org);
+  next();
+}, org);
 org.get("/overview", async (req, res) => res.json(await overview(req.org)));
 const pageInput = z.object({
   q: opt(120),
@@ -225,7 +228,7 @@ org.get("/settings", async (req, res) => {
     aiModel: req.org.ai_model,
     aiConnected: hasAI(req.org),
     demo: req.user.demo,
-    demoAssistant: Boolean(await demoAssistantProvider(req.user, req.org)),
+    demoAssistant: Boolean(req.org.demoAI),
     customKey: Boolean(req.org.ai_key),
   });
 });
@@ -260,10 +263,9 @@ org.put("/settings/ai", owner, throttle(60000, 10), async (req, res) => {
      WHERE id=$1 RETURNING ai_key`,
     [req.org.id, data.key ? seal(data.key) : null, Boolean(data.remove), data.model],
   );
-  res.json({
-    aiConnected: Boolean(key || process.env.OPENAI_API_KEY),
-    customKey: Boolean(key),
-  });
+  const current = { ...req.org, ai_key: key };
+  if (req.user.demo) await withDemoAI(current);
+  res.json({ aiConnected: hasAI(current), customKey: Boolean(key) });
 });
 const mimeAliases = {
   "audio/webm": "audio/webm",
@@ -659,10 +661,8 @@ org.post(
       const name = selected.patientId
         ? (await patient(req.org.id, selected.patientId)).name
         : undefined;
-      const demoProvider = await demoAssistantProvider(req.user, req.org);
-      if (demoProvider) await reserveDemoAssistant(req.user.id, 2);
       const text = await transcribeQuestion(
-        demoProvider ?? req.org,
+        req.org,
         audio,
         name,
         controller.signal,
@@ -848,8 +848,6 @@ org.post("/chat", throttle(60000, 18), chatUpload, async (req, res) => {
       input.history = turn.history;
       input.patientId = turn.thread.patientId ?? undefined;
     }
-    const demoProvider = await demoAssistantProvider(req.user, req.org);
-    if (demoProvider) await reserveDemoAssistant(req.user.id, 1);
     const uploads = await prepareAssistantUploads(
       req.org,
       files,
@@ -859,7 +857,6 @@ org.post("/chat", throttle(60000, 18), chatUpload, async (req, res) => {
     const { attachmentContext, ...result } = await ask(req.org, req.user, {
       ...input,
       uploads,
-      demoProvider,
       signal,
     });
     if (owner) {
@@ -930,7 +927,6 @@ const cleanup = setInterval(
   () =>
     Promise.all([
       query("DELETE FROM geminios.sessions WHERE expires_at <= now()"),
-      query("DELETE FROM geminios.demo_assistant_usage WHERE day < current_date - 7"),
       query(
         "DELETE FROM geminios.redeemed_workspace_links WHERE expires_at <= now()",
       ),

@@ -45,10 +45,6 @@ export const initialize = () =>
     CREATE TABLE IF NOT EXISTS geminios.redeemed_workspace_links (
       id uuid PRIMARY KEY, expires_at timestamptz NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS geminios.demo_assistant_usage (
-      day date NOT NULL, scope text NOT NULL, units int NOT NULL,
-      PRIMARY KEY(day,scope)
-    );
     CREATE TABLE IF NOT EXISTS geminios.chat_threads (
       id uuid PRIMARY KEY, org_id uuid NOT NULL, user_id uuid NOT NULL,
       FOREIGN KEY(org_id,user_id) REFERENCES geminios.memberships ON DELETE CASCADE,

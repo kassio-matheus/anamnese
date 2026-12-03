@@ -153,10 +153,10 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
               <p>Você está em um espaço de demonstração. Use dados fictícios.</p>
             )}
             <p>
-              {data.aiConnected
-                ? "Chave conectada neste espaço."
-                : data.demoAssistant
-                  ? "Texto e ditado no assistente estão disponíveis com a cota diária da demonstração. Uma chave própria habilita a geração de rascunhos e a análise de anexos."
+              {data.demoAssistant
+                ? "A IA da demonstração está disponível para consultas, anexos e assistente, sem cota diária."
+                : data.aiConnected
+                  ? "Chave conectada neste espaço."
                   : "Conecte uma chave para ativar transcrição, rascunhos e chat com IA."}
             </p>
           </div>
