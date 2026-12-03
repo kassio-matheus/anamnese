@@ -117,25 +117,46 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           )}
         </form>
       </Card>
-      {!data.demo && (
+      {(!data.demo || canEdit) && (
         <Card className="panel settings-panel">
           <div className="panel-heading">
-            <span className="stat-icon mint"><Link2 size={18} /></span>
+            <span className="stat-icon mint">
+              <Link2 size={18} />
+            </span>
             <div>
-              <h2>Acesso da clínica</h2>
-              <p>Abra esta clínica em outro navegador com a mesma conta, histórico e configuração de IA.</p>
+              <h2>
+                {data.demo
+                  ? "Acesso em outro dispositivo"
+                  : "Acesso da clínica"}
+              </h2>
+              <p>
+                {data.demo
+                  ? "Use um link de uso único para abrir este espaço em outro dispositivo e trabalhar com os mesmos cadastros e consultas."
+                  : "Abra esta clínica em outro navegador com a mesma conta, histórico e configuração de IA."}
+              </p>
             </div>
           </div>
           <div className="form-panel">
             <Button
               type="button"
               disabled={Boolean(status.key)}
-              onClick={() => action("access", async () => {
-                const { access } = await call("/settings/access-link", { method: "POST", data: {} });
-                const url = new URL("/", location.origin);
-                url.hash = new URLSearchParams({ acesso: access }).toString();
-                setAccessUrl(url.href);
-              }, "")}
+              onClick={() =>
+                action(
+                  "access",
+                  async () => {
+                    const { access } = await call("/settings/access-link", {
+                      method: "POST",
+                      data: {},
+                    });
+                    const url = new URL("/", location.origin);
+                    url.hash = new URLSearchParams({
+                      acesso: access,
+                    }).toString();
+                    setAccessUrl(url.href);
+                  },
+                  "",
+                )
+              }
             >
               Vincular outro navegador
             </Button>

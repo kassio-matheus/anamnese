@@ -54,6 +54,7 @@ export const initialize = () =>
     CREATE TABLE IF NOT EXISTS geminios.sessions (
       token_hash text PRIMARY KEY, user_id uuid REFERENCES geminios.accounts NOT NULL, expires_at timestamptz NOT NULL
     );
+    ALTER TABLE geminios.sessions ADD COLUMN IF NOT EXISTS demo_workspace_id uuid;
     CREATE TABLE IF NOT EXISTS geminios.redeemed_workspace_links (
       id uuid PRIMARY KEY, expires_at timestamptz NOT NULL
     );

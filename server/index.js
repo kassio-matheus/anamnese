@@ -131,7 +131,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.8.3" });
+  res.json({ status: "ok", version: "0.8.4" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -248,7 +248,7 @@ org.post("/settings/publish-demo-data", owner, writeThrottle, async (req, res) =
 });
 org.post("/settings/access-link", writeThrottle, async (req, res) => {
   res.set("Cache-Control", "no-store");
-  res.json({ access: await workspaceLink(req.user, req.org.id) });
+  res.json({ access: await workspaceLink(req, req.org.id) });
 });
 org.patch("/settings", owner, async (req, res) => {
   const data = orgInput.partial().parse(req.body);

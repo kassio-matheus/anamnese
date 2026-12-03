@@ -219,13 +219,15 @@ function App() {
             >
               {organization.demoSpaces.map((space) => (
                 <option key={space.id} value={space.id}>
-                  {space.current
-                    ? "Dados atuais"
-                    : "Cópia anterior · " +
-                      new Date(space.createdAt).toLocaleString("pt-BR", {
-                        dateStyle: "short",
-                        timeStyle: "short",
-                      })}
+                  {space.shared
+                    ? "Vinculado · " + space.name
+                    : space.current
+                      ? "Dados atuais"
+                      : "Cópia anterior · " +
+                        new Date(space.createdAt).toLocaleString("pt-BR", {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
                 </option>
               ))}
             </select>
