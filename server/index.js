@@ -39,6 +39,7 @@ import { patientPage, patient } from "./crm.js";
 import { detailedPatient, fieldsFor, savePatient } from "./patient-details.js";
 import { hasAI, verifyKey, keyFor, transcribeQuestion } from "./ai.js";
 import { withDemoAI } from "./demo-assistant.js";
+import { featuredDemoVisit, publishDemoData, seedDemoData } from "./demo-data.js";
 import {
   createVisit,
   correctApprovedSpeakers,
@@ -129,7 +130,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.7.3" });
+  res.json({ status: "ok", version: "0.7.4" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -154,7 +155,13 @@ app.post("/api/workspace", throttle(60000, 45), async (req, res) =>
 
 const org = express.Router({ mergeParams: true });
 app.use("/api/orgs/:orgId", account, organization, async (req, res, next) => {
-  if (req.user.demo) await withDemoAI(req.org);
+  if (req.user.demo) {
+    await withDemoAI(req.org);
+    if (req.method === "GET" && ["/overview", "/patients", "/visits"].includes(req.path))
+      await seedDemoData(req.org.id, req.user.id).catch(() => {
+        console.warn("A cópia dos dados de demonstração será tentada novamente.");
+      });
+  }
   next();
 }, org);
 org.get("/overview", async (req, res) => res.json(await overview(req.org)));
@@ -231,6 +238,11 @@ org.get("/settings", async (req, res) => {
     demoAssistant: Boolean(req.org.demoAI),
     customKey: Boolean(req.org.ai_key),
   });
+});
+org.post("/settings/publish-demo-data", owner, writeThrottle, async (req, res) => {
+  if (req.user.demo || req.org.id !== process.env.DEMO_OPENAI_SOURCE_WORKSPACE)
+    throw httpError(403, "Este espaço não foi designado para publicar dados de demonstração.");
+  res.json(await publishDemoData(req.org.id));
 });
 org.post("/settings/access-link", writeThrottle, async (req, res) => {
   res.set("Cache-Control", "no-store");
@@ -387,6 +399,10 @@ org.post("/visits", writeThrottle, uploadVisit, async (req, res) => {
     );
 });
 org.post("/demo", throttle(60000, 8), async (req, res) => {
+  if (req.user.demo) {
+    const featured = await featuredDemoVisit(req.org, req.user);
+    if (featured) return res.status(201).json(featured);
+  }
   const { items: list } = await patientPage(req.org.id, {
     q: "Laura Campos",
     limit: 20,
