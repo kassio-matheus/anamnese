@@ -137,6 +137,13 @@ export async function seedDemoData(orgId, userId) {
         );
     }
 
+    const { rows: [publicOwner] } = await q(
+      `SELECT m.user_id FROM geminios.public_demo_workspace d
+       JOIN geminios.memberships m ON m.org_id=d.org_id AND m.role='owner'
+       WHERE d.org_id=$1 LIMIT 1`,
+      [orgId],
+    );
+    const author = publicOwner?.user_id ?? userId;
     const visitIds = new Map();
     for (const original of dataset.visits) {
       const patientId = patientIds.get(original.patient_id);
@@ -168,8 +175,8 @@ export async function seedDemoData(orgId, userId) {
           id,
           orgId,
           patientId,
-          userId,
-          original.status === "approved" ? userId : null,
+          author,
+          original.status === "approved" ? author : null,
           original.title,
           original.mode,
           stored ? original.status : "failed",

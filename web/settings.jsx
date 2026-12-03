@@ -171,7 +171,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           <div>
             <h2>OpenAI</h2>
             {data.demo && (
-              <p>Você está em um espaço de demonstração. Use dados fictícios.</p>
+              <p>{data.publicDemo ? "Este espaço é compartilhado com todos os visitantes. Use dados fictícios." : "Você está em um espaço de demonstração. Use dados fictícios."}</p>
             )}
             <p>
               {data.demoAssistant
@@ -286,7 +286,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
               </div>
             </div>
           ))}
-          {canEdit && (
+          {(canEdit || data.publicDemo) && (
             <form
               className="form-stack"
               onSubmit={(e) => {

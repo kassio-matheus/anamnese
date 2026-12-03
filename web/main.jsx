@@ -46,6 +46,9 @@ function App() {
   const [chat, setChat] = useState(null);
   const [dataVersion, setDataVersion] = useState(0);
   const demoSelection = useRef();
+  const forcePublic = useRef(
+    new URLSearchParams(location.search).get("demo") === "1",
+  );
   const reloadMe = useCallback(async (preferredDemo) => {
     try {
       const access =
@@ -59,6 +62,7 @@ function App() {
         data: {
           access,
           preferredOrg,
+          publicDemo: forcePublic.current,
           preferredDemo: preferredDemo ?? demoSelection.current,
         },
       });
@@ -95,6 +99,11 @@ function App() {
     [base],
   );
   const go = useCallback((path) => {
+    if (forcePublic.current) {
+      const target = new URL(path, location.origin);
+      target.searchParams.set("demo", "1");
+      path = target.pathname + target.search;
+    }
     if (path !== location.pathname + location.search)
       history.pushState(null, "", path);
     setRoute(path);
@@ -201,7 +210,11 @@ function App() {
             <span>
               <strong>{organization.name}</strong>
               <small>
-                {organization.demo ? "Demonstração" : organization.userName}
+                {organization.publicDemo
+                  ? "Demonstração compartilhada"
+                  : organization.demo
+                    ? "Demonstração"
+                    : organization.userName}
               </small>
             </span>
           </div>
@@ -222,7 +235,7 @@ function App() {
                   {space.shared
                     ? "Vinculado · " + space.name
                     : space.current
-                      ? "Dados atuais"
+                      ? "Espaço compartilhado"
                       : "Cópia anterior · " +
                         new Date(space.createdAt).toLocaleString("pt-BR", {
                           dateStyle: "short",

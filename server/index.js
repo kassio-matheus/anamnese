@@ -131,7 +131,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.8.4" });
+  res.json({ status: "ok", version: "0.8.5" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -150,6 +150,7 @@ const workspaceInput = z.object({
     .optional(),
   preferredOrg: uuid.optional(),
   preferredDemo: uuid.optional(),
+  publicDemo: z.boolean().optional(),
 });
 app.post("/api/workspace", throttle(60000, 45), async (req, res) =>
   res.json(await openWorkspace(req, res, workspaceInput.parse(req.body ?? {}))),
@@ -178,7 +179,10 @@ org.get("/patients", async (req, res) =>
 org.get("/patient-fields", async (req, res) =>
   res.json(await fieldsFor(req.org.id)),
 );
-org.post("/patient-fields", owner, throttle(60000, 20), async (req, res) => {
+org.post("/patient-fields", (req, res, next) => {
+  if (req.org.publicDemo) return next();
+  return owner(req, res, next);
+}, throttle(60000, 20), async (req, res) => {
   const field = z
     .object({ label: string(80), prompt: string(240) })
     .parse(req.body);
@@ -237,6 +241,7 @@ org.get("/settings", async (req, res) => {
     aiModel: req.org.ai_model,
     aiConnected: hasAI(req.org),
     demo: req.user.demo,
+    publicDemo: req.org.publicDemo,
     demoAssistant: Boolean(req.org.demoAI),
     customKey: Boolean(req.org.ai_key),
   });

@@ -590,7 +590,7 @@ export async function runTool(
       };
     }
     case "preparar_campo": {
-      if (org.role !== "owner")
+      if (org.role !== "owner" && !org.publicDemo)
         throw httpError(403, "Apenas administradores podem criar campos.");
       return {
         action: {

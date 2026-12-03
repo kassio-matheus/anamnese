@@ -74,6 +74,10 @@ export const initialize = () =>
       visit_id uuid, mime text NOT NULL, data bytea NOT NULL,
       PRIMARY KEY(dataset_id,visit_id)
     );
+    CREATE TABLE IF NOT EXISTS geminios.public_demo_workspace (
+      singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+      org_id uuid UNIQUE NOT NULL REFERENCES geminios.organizations
+    );
     CREATE TABLE IF NOT EXISTS geminios.demo_data_imports (
       org_id uuid PRIMARY KEY REFERENCES geminios.organizations ON DELETE CASCADE,
       first_visit uuid

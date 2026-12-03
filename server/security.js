@@ -37,6 +37,7 @@ export function unseal(value) {
 }
 
 const cookieName = "geminesis_workspace";
+const publicCookieName = "geminesis_public_workspace";
 const cookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
@@ -57,7 +58,7 @@ async function sessionAccount(value) {
   const {
     rows: [user],
   } = await query(
-    `SELECT a.id,a.name,s.expires_at AS "expiresAt",s.demo_workspace_id AS "demoWorkspaceId", a.email LIKE '%@workspace.geminesis.invalid' AS demo
+    `SELECT a.id,a.name,s.expires_at AS "expiresAt", a.email LIKE '%@workspace.geminesis.invalid' AS demo
      FROM geminios.accounts a JOIN geminios.sessions s ON s.user_id=a.id
      WHERE s.token_hash=$1 AND s.expires_at>now()`,
     [hash(value)],
@@ -68,26 +69,21 @@ async function sessionAccount(value) {
 async function browserAccount(req) {
   const current = await sessionAccount(sessionValue(req, cookieName));
   if (current && !current.demo) return current;
+  const legacy = await sessionAccount(sessionValue(req, "geminios_session"));
+  if (legacy && !legacy.demo) return legacy;
   return (
-    (await sessionAccount(sessionValue(req, "geminios_session"))) ?? current
+    (await sessionAccount(sessionValue(req, publicCookieName))) ??
+    legacy ??
+    current
   );
 }
 
-async function addSession(q, value, userId, days, demoWorkspaceId = null) {
+async function addSession(q, value, userId, days) {
   await q(
-    `INSERT INTO geminios.sessions(token_hash,user_id,expires_at,demo_workspace_id)
-     VALUES($1,$2,now()+$3*interval '1 day',$4)`,
-    [hash(value), userId, days, demoWorkspaceId],
+    `INSERT INTO geminios.sessions(token_hash,user_id,expires_at)
+     VALUES($1,$2,now()+$3*interval '1 day')`,
+    [hash(value), userId, days],
   );
-}
-
-async function pinDemoWorkspace(q, req, userId, orgId) {
-  const value = sessionValue(req, cookieName);
-  if (value)
-    await q(
-      "UPDATE geminios.sessions SET demo_workspace_id=$3 WHERE token_hash=$1 AND user_id=$2 AND expires_at>now()",
-      [hash(value), userId, orgId],
-    );
 }
 
 const demoProfile = { name: "Clínica Geminesis", kind: "clinic" };
@@ -100,12 +96,11 @@ async function createDemoAccount(q) {
     id + "@workspace.geminesis.invalid",
     "",
   ]);
-  await addOrg(q, id, demoProfile);
   return { id, demo: true };
 }
 
-function setBrowserCookie(res, value, days) {
-  res.cookie(cookieName, value, { ...cookieOptions, maxAge: days * 86400000 });
+function setBrowserCookie(res, value, days, name = cookieName) {
+  res.cookie(name, value, { ...cookieOptions, maxAge: days * 86400000 });
 }
 
 async function accountWorkspace(q, user, preferredOrg) {
@@ -119,54 +114,61 @@ async function accountWorkspace(q, user, preferredOrg) {
   return org ? { ...org, demo: user.demo, userName: user.name } : null;
 }
 
-async function demoWorkspace(q, user, preferredDemo) {
-  await q("SELECT pg_advisory_xact_lock(hashtextextended($1,901117))", [
-    user.id,
-  ]);
-  const { rows: editions } = await q(
-    "SELECT id FROM geminios.demo_datasets ORDER BY published_at DESC,id DESC LIMIT 2",
-  );
-  const edition = editions[0]?.id;
-  const { rows } = await q(
-    `SELECT o.id,o.name,o.kind,o.created_at AS "createdAt",e.dataset_id AS edition,
-            i.org_id IS NOT NULL AS imported,m.role
-     FROM geminios.memberships m JOIN geminios.organizations o ON o.id=m.org_id
-     LEFT JOIN geminios.demo_workspace_editions e ON e.org_id=o.id AND e.user_id=m.user_id
-     LEFT JOIN geminios.demo_data_imports i ON i.org_id=o.id
-     WHERE m.user_id=$1 ORDER BY o.created_at DESC,o.id`,
-    [user.id],
-  );
-  const owned = rows.filter(({ role }) => role === "owner");
-  let current = edition
-    ? owned.find((item) => item.edition === edition)
-    : owned[0];
-  if (edition && !current) {
-    current = owned.find((item) => !item.edition && !item.imported);
-    if (!current && editions.length === 1)
-      current = owned.find((item) => !item.edition && item.imported);
-    if (!current) {
-      const id = await addOrg(q, user.id, demoProfile);
-      current = { id, ...demoProfile, role: "owner", createdAt: new Date() };
-      rows.unshift(current);
-    }
-    await q(
-      "INSERT INTO geminios.demo_workspace_editions(user_id,dataset_id,org_id) VALUES($1,$2,$3)",
-      [user.id, edition, current.id],
+async function publicDemoWorkspace(q) {
+  const lookup = async () => {
+    const {
+      rows: [record],
+    } = await q(
+      "SELECT org_id FROM geminios.public_demo_workspace WHERE singleton",
     );
-  }
-  if (!current) return null;
-  const selected = rows.find((item) => item.id === preferredDemo) ?? current;
+    return record?.org_id;
+  };
+  const existing = await lookup();
+  if (existing) return existing;
+
+  await q("SELECT pg_advisory_xact_lock(901118)");
+  const concurrent = await lookup();
+  if (concurrent) return concurrent;
+
+  const owner = await createDemoAccount(q);
+  const id = await addOrg(q, owner.id, demoProfile);
+  await q("INSERT INTO geminios.public_demo_workspace(org_id) VALUES($1)", [
+    id,
+  ]);
+  await q(
+    `INSERT INTO geminios.demo_workspace_editions(user_id,dataset_id,org_id)
+     SELECT $1,id,$2 FROM geminios.demo_datasets ORDER BY published_at DESC,id DESC LIMIT 1`,
+    [owner.id, id],
+  );
+  return id;
+}
+
+async function demoWorkspace(q, user, preferredDemo) {
+  const sharedId = await publicDemoWorkspace(q);
+  await q(
+    `INSERT INTO geminios.memberships(org_id,user_id,role) VALUES($1,$2,'clinician')
+     ON CONFLICT DO NOTHING`,
+    [sharedId, user.id],
+  );
+  const { rows } = await q(
+    `SELECT o.id,o.name,o.kind,o.created_at AS "createdAt",m.role
+     FROM geminios.memberships m JOIN geminios.organizations o ON o.id=m.org_id
+     WHERE m.user_id=$1 ORDER BY (o.id=$2) DESC,o.created_at DESC,o.id`,
+    [user.id, sharedId],
+  );
+  const selected = rows.find((item) => item.id === preferredDemo) ?? rows[0];
   return {
     id: selected.id,
     name: selected.name,
     kind: selected.kind,
     demo: true,
+    publicDemo: selected.id === sharedId,
     demoSpaces: rows.map(({ id, name, createdAt, role }) => ({
       id,
       name,
       createdAt,
-      current: id === current.id,
-      shared: role !== "owner",
+      current: id === sharedId,
+      shared: id !== sharedId && role !== "owner",
     })),
   };
 }
@@ -232,8 +234,7 @@ async function redeemWorkspaceAccess(req, res, access, preferredOrg) {
       );
       const selected = await demoWorkspace(q, user, grant.orgId);
       if (!selected || selected.id !== grant.orgId) throw invalid();
-      if (visitor) await pinDemoWorkspace(q, req, user.id, grant.orgId);
-      else await addSession(q, value, user.id, 365, grant.orgId);
+      if (!visitor) await addSession(q, value, user.id, 365);
       return selected;
     });
     if (!visitor) setBrowserCookie(res, value, 365);
@@ -275,7 +276,6 @@ export async function workspaceLink(req, orgId) {
         403,
         "Peça a quem criou este espaço para gerar outro link.",
       );
-    await pinDemoWorkspace(query, req, user.id, orgId);
     return seal(
       JSON.stringify({
         use: "geminesis-demo-access",
@@ -296,22 +296,17 @@ export async function workspaceLink(req, orgId) {
 export async function openWorkspace(
   req,
   res,
-  { access, preferredOrg, preferredDemo },
+  { access, preferredOrg, preferredDemo, publicDemo = false },
 ) {
   if (access) return redeemWorkspaceAccess(req, res, access, preferredOrg);
-  const user = await browserAccount(req);
+  const normal = await browserAccount(req);
+  const user =
+    publicDemo && normal && !normal.demo
+      ? await sessionAccount(sessionValue(req, publicCookieName))
+      : normal;
   if (user) {
     const org = user.demo
-      ? await transaction(async (q) => {
-          const workspace = await demoWorkspace(
-            q,
-            user,
-            preferredDemo ?? user.demoWorkspaceId,
-          );
-          if (user.demoWorkspaceId && preferredDemo === workspace?.id)
-            await pinDemoWorkspace(q, req, user.id, workspace.id);
-          return workspace;
-        })
+      ? await transaction((q) => demoWorkspace(q, user, preferredDemo))
       : await accountWorkspace(query, user, preferredOrg);
     if (org) {
       if (!user.demo) {
@@ -349,12 +344,31 @@ export async function openWorkspace(
     await addSession(q, value, visitor.id, 365);
     return demoWorkspace(q, visitor);
   });
-  setBrowserCookie(res, value, 365);
+  setBrowserCookie(
+    res,
+    value,
+    365,
+    publicDemo && normal && !normal.demo ? publicCookieName : cookieName,
+  );
   return workspace;
 }
 
 export async function account(req, res, next) {
-  const user = await browserAccount(req);
+  let user = await browserAccount(req);
+  if (
+    user &&
+    !user.demo &&
+    sessionValue(req, publicCookieName) &&
+    /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(req.params.orgId ?? "")
+  ) {
+    const { rowCount } = await query(
+      "SELECT 1 FROM geminios.public_demo_workspace WHERE org_id=$1",
+      [req.params.orgId],
+    );
+    if (rowCount)
+      user =
+        (await sessionAccount(sessionValue(req, publicCookieName))) ?? user;
+  }
   if (!user) throw httpError(401, "Recarregue a página para abrir seu espaço.");
   req.user = user;
   next();
@@ -365,7 +379,9 @@ export async function organization(req, res, next) {
   const {
     rows: [org],
   } = await query(
-    "SELECT o.*,m.role FROM geminios.organizations o JOIN geminios.memberships m ON m.org_id=o.id WHERE o.id=$1 AND m.user_id=$2",
+    `SELECT o.*,m.role,EXISTS(SELECT 1 FROM geminios.public_demo_workspace d WHERE d.org_id=o.id) AS "publicDemo"
+     FROM geminios.organizations o JOIN geminios.memberships m ON m.org_id=o.id
+     WHERE o.id=$1 AND m.user_id=$2`,
     [req.params.orgId, req.user.id],
   );
   if (!org) throw httpError(404, "Espaço não encontrado.");
