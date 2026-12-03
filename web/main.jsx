@@ -40,6 +40,15 @@ const workspaceId = (value) =>
     ? value
     : undefined;
 
+function workspacePath(path, search) {
+  const target = new URL(path, location.origin);
+  const mode = new URLSearchParams(search);
+  for (const key of workspaceKeys) {
+    if (mode.has(key)) target.searchParams.set(key, mode.get(key));
+  }
+  return target.pathname + target.search;
+}
+
 function App() {
   const [config, setConfig] = useState(null);
   const [organization, setOrganization] = useState(null);
@@ -106,12 +115,7 @@ function App() {
   );
   const sync = useWorkspaceSync(organization?.id, call);
   const go = useCallback((path) => {
-    const target = new URL(path, location.origin);
-    const mode = new URLSearchParams(location.search);
-    for (const key of workspaceKeys) {
-      if (mode.has(key)) target.searchParams.set(key, mode.get(key));
-    }
-    path = target.pathname + target.search;
+    path = workspacePath(path, location.search);
     if (path !== location.pathname + location.search)
       history.pushState(null, "", path);
     setRoute(path);
@@ -198,7 +202,20 @@ function App() {
         className={"sidebar " + (mobileMenu ? "open" : "")}
       >
         <div className="brand">
-          <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
+          <a
+            href={workspacePath("/", qs)}
+            aria-label="Ir para Visão geral"
+            onClick={(event) => {
+              if (
+                event.metaKey || event.ctrlKey || event.shiftKey ||
+                event.altKey || event.button !== 0
+              ) return;
+              event.preventDefault();
+              go("/");
+            }}
+          >
+            <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
+          </a>
           {mobileMenu && (
             <button
               type="button"
