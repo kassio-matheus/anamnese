@@ -150,12 +150,14 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           <div>
             <h2>OpenAI</h2>
             {data.demo && (
-              <p>Você está em uma demonstração separada. Para usar a chave da sua clínica, abra o link de acesso da sua conta neste navegador.</p>
+              <p>Você está em um espaço de demonstração. Use dados fictícios.</p>
             )}
             <p>
               {data.aiConnected
                 ? "Chave conectada neste espaço."
-                : "Conecte uma chave para ativar transcrição, rascunhos e chat com IA."}
+                : data.demoAssistant
+                  ? "Texto e ditado no assistente estão disponíveis com a cota diária da demonstração. Uma chave própria habilita a geração de rascunhos e a análise de anexos."
+                  : "Conecte uma chave para ativar transcrição, rascunhos e chat com IA."}
             </p>
           </div>
         </div>

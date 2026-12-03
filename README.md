@@ -18,6 +18,8 @@ O histórico do **Assistente** salva conversas por usuário e clínica. Abra **H
 
 O modo com vozes usa `gpt-4o-transcribe-diarize`, com segmentos e marcas de tempo. A OpenAI anunciou sua retirada para 26/02/2027. O modelo pode ser substituído por configuração do ambiente, desde que preserve o formato de segmentos esperado pela integração. O modo simples usa `gpt-transcribe`. O modelo de texto inicial é `gpt-4.1-mini`. A busca combina texto em português e, quando disponíveis, embeddings de `text-embedding-3-small`. Os áudios têm limite de 24 MB por consulta.
 
+O assistente na demonstração usa uma cota diária compartilhada quando `DEMO_OPENAI_API_KEY` está configurada ou quando `DEMO_OPENAI_SOURCE_WORKSPACE` aponta para um espaço com chave. O espaço patrocinador fornece apenas a credencial do provedor. O assistente continua pesquisando no espaço isolado do visitante. Cada navegador tem 15 unidades por dia e a demonstração tem 120 no total. Uma mensagem consome uma unidade e um ditado consome duas. Chaves próprias mantêm o fluxo normal de anexos e consultas.
+
 ## Desenvolvimento local
 
 - Node.js 22.18 ou superior e PostgreSQL. Para recortes de áudio locais, instale o FFmpeg ou indique o caminho em `FFMPEG_PATH`.

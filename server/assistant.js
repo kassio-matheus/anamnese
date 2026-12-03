@@ -209,14 +209,14 @@ async function localAnswer(org, user, { question, patientId, history, page }) {
 }
 
 export async function ask(org, user, params) {
-  const { question, history, patientId, uploads = [] } = params;
+  const { question, history, patientId, uploads = [], demoProvider } = params;
   if (patientId) await detailedPatient(org.id, patientId);
   if (!hasAI(org) && uploads.length)
     throw httpError(
       409,
       "Conecte a OpenAI em Configurações para analisar os anexos.",
     );
-  if (!hasAI(org))
+  if (!demoProvider && !hasAI(org))
     return {
       ...(await localAnswer(org, user, params)),
       providerError: user.demo
@@ -291,16 +291,18 @@ export async function ask(org, user, params) {
   const sources = guidance.map((item, index) => reference(item, index + 1));
   const orientation =
     instructions +
+    (demoProvider ? " Este espaço é uma demonstração. Oriente a testar com dados fictícios e explique como abrir o caso demonstrativo quando cabível." : "") +
     "\nAjuda oficial da plataforma. Ao orientar sobre uma tela, cite o número correspondente.\n" +
     sources.map((s) => s.citation + ". " + s.excerpt).join("\n");
   try {
-    for (let round = 0; round < 10; round++) {
+    for (let round = 0; round < (demoProvider ? 5 : 10); round++) {
       const result = await assistantTurn(
-        org,
+        demoProvider ?? org,
         input,
         assistantTools,
         orientation,
         params.signal,
+        demoProvider ? 1500 : undefined,
       );
       if (result.status !== "completed" || !Array.isArray(result.output))
         throw httpError(502, "A OpenAI retornou uma resposta incompleta.");

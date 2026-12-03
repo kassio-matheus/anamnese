@@ -12,7 +12,7 @@ import {
 import { httpError, unseal } from "./security.js";
 
 export const keyFor = (org) =>
-  org.ai_key ? unseal(org.ai_key) : process.env.OPENAI_API_KEY;
+  org.ai_key ? unseal(org.ai_key) : org.demoApiKey || process.env.OPENAI_API_KEY;
 export const hasAI = (org) => Boolean(org.ai_key || process.env.OPENAI_API_KEY);
 
 async function openai(path, key, body, timeout = 90000, signal) {
@@ -400,7 +400,7 @@ export async function embed(org, items) {
     .map((entry) => entry.embedding);
 }
 
-export function assistantTurn(org, input, tools, instructions, signal) {
+export function assistantTurn(org, input, tools, instructions, signal, maxOutput = 2200) {
   return openai(
     "responses",
     keyFor(org),
@@ -411,7 +411,7 @@ export function assistantTurn(org, input, tools, instructions, signal) {
       instructions,
       tools,
       include: ["reasoning.encrypted_content"],
-      max_output_tokens: 2200,
+      max_output_tokens: maxOutput,
       parallel_tool_calls: false,
       text: {
         format: {
