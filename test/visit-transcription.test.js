@@ -92,7 +92,7 @@ test("voice samples are paired with acoustic labels and preserve timestamps", as
   ]);
 });
 
-test("clinical review keeps mixed clinical speech, omits small talk and corrects a mislabeled turn", async (t) => {
+test("clinical audit cuts missed noise and restores a short clinical answer before drafting", async (t) => {
   setFixtureKey(t);
   const transcript = [
     {
@@ -106,6 +106,8 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
       text: "Há quatro dias. Não tive febre.",
     },
     { ...demoSegments[2], text: "Que jogo bom ontem!" },
+    { ...demoSegments[3], speaker: "profissional", text: "Teve falta de ar?" },
+    { ...demoSegments[4], speaker: "paciente", text: "Não." },
   ];
   const note = {
     ...demoNote,
@@ -120,6 +122,7 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
     if (call.text.format.name === "recorte_clinico") {
       assert.deepEqual(input.papeisDeAmostras, {
         profissional: "Profissional",
+        paciente: "Paciente",
       });
       return response({
         speakerRoles: [{ speaker: "profissional", role: "Paciente" }],
@@ -128,8 +131,22 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
           { id: 9, role: "Acompanhante" },
           { id: 2, role: "Profissional" },
         ],
-        excludedSegments: [2, 99, 2],
-        excerpts: [{ id: 0, spans: ["Quando a tosse começou?"] }],
+        excludedSegments: [4, 99, 4],
+        excerpts: [],
+      });
+    }
+    if (call.text.format.name === "auditoria_recorte") {
+      assert.equal(input.falas[2].recorte, "Que jogo bom ontem!");
+      assert.equal(input.falas[4].text, "Não.");
+      assert.equal(input.falas[4].recorte, null);
+      return response({
+        corrections: [
+          { id: 0, action: "trim", spans: ["Quando a tosse começou?"] },
+          { id: 1, action: "trim", spans: ["Nunca teve febre."] },
+          { id: 2, action: "omit", spans: [] },
+          { id: 4, action: "restore", spans: [] },
+          { id: 92, action: "omit", spans: [] },
+        ],
       });
     }
     assert.deepEqual(
@@ -137,11 +154,18 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
       [
         [0, "Profissional"],
         [1, "Paciente"],
+        [3, "Profissional"],
+        [4, "Paciente"],
       ],
     );
     assert.deepEqual(
       input.transcript.map(({ text }) => text),
-      ["Quando a tosse começou?", "Há quatro dias. Não tive febre."],
+      [
+        "Quando a tosse começou?",
+        "Há quatro dias. Não tive febre.",
+        "Teve falta de ar?",
+        "Não.",
+      ],
     );
     assert.match(call.instructions, /conversas paralelas/);
     return response({
