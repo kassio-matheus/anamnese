@@ -45,6 +45,22 @@ export const initialize = () =>
     CREATE TABLE IF NOT EXISTS geminios.redeemed_workspace_links (
       id uuid PRIMARY KEY, expires_at timestamptz NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS geminios.chat_threads (
+      id uuid PRIMARY KEY, org_id uuid NOT NULL, user_id uuid NOT NULL,
+      FOREIGN KEY(org_id,user_id) REFERENCES geminios.memberships ON DELETE CASCADE,
+      title text NOT NULL, patient_id uuid, patient_name text,
+      updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+      pending_request uuid, pending_until timestamptz
+    );
+    CREATE INDEX IF NOT EXISTS chat_threads_recent ON geminios.chat_threads(org_id,user_id,updated_at DESC,id DESC);
+    CREATE TABLE IF NOT EXISTS geminios.chat_turns (
+      thread_id uuid REFERENCES geminios.chat_threads ON DELETE CASCADE,
+      id uuid NOT NULL, position bigint GENERATED ALWAYS AS IDENTITY,
+      question text NOT NULL, reply jsonb NOT NULL, uploaded jsonb NOT NULL DEFAULT '[]',
+      attachment_context text NOT NULL DEFAULT '',
+      PRIMARY KEY(thread_id,id)
+    );
+    CREATE INDEX IF NOT EXISTS chat_turns_position ON geminios.chat_turns(thread_id,position DESC);
     CREATE TABLE IF NOT EXISTS geminios.visits (
       id uuid PRIMARY KEY, org_id uuid REFERENCES geminios.organizations NOT NULL,
       patient_id uuid NOT NULL, title text NOT NULL, created_by uuid REFERENCES geminios.accounts NOT NULL,

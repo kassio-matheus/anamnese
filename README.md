@@ -14,6 +14,8 @@ MVP do Hack IA++ para gravar consultas, revisar um rascunho de anamnese com aces
 No **Assistente**, é possível aprovar um rascunho após conferir a prévia, corrigir a atribuição de uma fala, preparar uma consulta com transcrição e exportar arquivos. O chat pode apresentar PDF da anamnese aprovada, imagem PNG do resumo, áudio integral, recortes de até 90 segundos, transcrição clínica em TXT e histórico em CSV. Também aceita até três anexos para análise, com 5 MB por arquivo e 12 MB no total. Os anexos são enviados com a mensagem.
 
 
+O histórico do **Assistente** salva conversas por usuário e clínica. Abra **Histórico de conversas** para buscar, reabrir, renomear e excluir um chat. Em conversas reabertas, é necessário pedir uma nova prévia para executar propostas pendentes.
+
 O modo com vozes usa `gpt-4o-transcribe-diarize`, com segmentos e marcas de tempo. A OpenAI anunciou sua retirada para 26/02/2027. O modelo pode ser substituído por configuração do ambiente, desde que preserve o formato de segmentos esperado pela integração. O modo simples usa `gpt-transcribe`. O modelo de texto inicial é `gpt-4.1-mini`. A busca combina texto em português e, quando disponíveis, embeddings de `text-embedding-3-small`. Os áudios têm limite de 24 MB por consulta.
 
 ## Desenvolvimento local

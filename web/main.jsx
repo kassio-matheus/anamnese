@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "./theme.css";
 import "./styles.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Building2,
@@ -36,7 +36,6 @@ function App() {
   );
   const [mobileMenu, setMobileMenu] = useState(false);
   const [chat, setChat] = useState(null);
-  const conversation = useRef(null);
   const [dataVersion, setDataVersion] = useState(0);
   const reloadMe = useCallback(async () => {
     try {
@@ -231,7 +230,6 @@ function App() {
           close={() => setChat(null)}
           go={go}
           selection={chat}
-          conversation={conversation}
           onMutation={(action) => {
             if (action.path === "/settings") reloadMe();
             if (

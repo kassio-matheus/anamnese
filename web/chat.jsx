@@ -8,7 +8,8 @@ import {
   PendingFiles,
 } from "./chat-files";
 import { Textarea } from "@/components/ui/textarea";
-import { PatientPicker } from "./pagination";
+import { ChatHistory } from "./chat-history";
+import { PatientPicker, usePage } from "./pagination";
 import { centered, positionBox } from "./chat-position";
 import { Maximize2, Mic, Square, Grip } from "lucide-react";
 import {
@@ -16,27 +17,26 @@ import {
   BookOpen,
   Clock3,
   MessageSquare,
+  PanelLeft,
   Plus,
   Sparkles,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Button, date, ErrorBox, time } from "./shared";
+import { Button, date, ErrorBox, Loading, time } from "./shared";
 
-export function Chat({
-  call,
-  base,
-  close,
-  go,
-  selection,
-  onMutation,
-  conversation,
-}) {
-  const initial = conversation.current;
-  const resume = !selection?.id || selection.id === initial?.patient?.id;
-  const [patient, setPatient] = useState(
-    selection?.id ? selection : (initial?.patient ?? null),
-  );
+export function Chat({ call, base, close, go, selection, onMutation }) {
+  const [patient, setPatient] = useState(selection?.id ? selection : null);
+  const storageKey = "geminesis.thread." + base;
+  const [thread, setThread] = useState(null);
+  const [older, setOlder] = useState(null);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(window.innerWidth >= 690);
+  const [search, setSearch] = useState("");
+  const history = usePage(call, "/chat-threads", { q: search, limit: 20 });
+  const selectionRequest = useRef(null);
+  const prependScroll = useRef(null);
+  const retryTurn = useRef(null);
   const [box, setBox] = useState(centered);
   const drag = useRef(null);
   useEffect(() => {
@@ -85,23 +85,13 @@ export function Chat({
     event.preventDefault();
     setBox((old) => positionBox(old, event.shiftKey ? "se" : "move", ...point));
   }
-  const [messages, setMessages] = useState(() =>
-    resume ? (initial?.messages ?? []) : [],
-  );
-  useEffect(() => {
-    conversation.current = {
-      patient,
-      messages: messages.slice(-36).map((m) =>
-        m.action
-          ? {
-              ...m,
-              action: null,
-              answer: "A proposta foi encerrada ao fechar a conversa.",
-            }
-          : m,
-      ),
-    };
-  }, [messages, patient, conversation]);
+  const [messages, setMessages] = useState([]);
+  function flatten(turns) {
+    return turns.flatMap(({ id, question, reply, uploaded }) => [
+      { role: "user", text: question, uploaded, turnId: id },
+      { role: "assistant", ...reply, turnId: id },
+    ]);
+  }
   const [input, setInput] = useState("");
   const [files, setFiles] = useState([]);
   const [error, setError] = useState("");
@@ -119,25 +109,143 @@ export function Chat({
   const panel = useRef(null),
     active = useRef(null);
   useEffect(() => {
-    panel.current?.scrollTo({ top: panel.current.scrollHeight });
+    const view = panel.current;
+    if (!view) return;
+    if (prependScroll.current != null) {
+      view.scrollTop =
+        view.scrollHeight - prependScroll.current + view.scrollTop;
+      prependScroll.current = null;
+    } else view.scrollTop = view.scrollHeight;
   }, [messages, busy]);
-  useEffect(() => () => active.current?.abort(), []);
-  function reset(id = patient) {
+  useEffect(
+    () => () => {
+      active.current?.abort();
+      selectionRequest.current?.abort();
+    },
+    [],
+  );
+  function remember(id) {
+    if (id) sessionStorage.setItem(storageKey, id);
+    else sessionStorage.removeItem(storageKey);
+  }
+  function clearComposer() {
     voice.discard();
-    active.current?.abort();
-    active.current = null;
-    setBusy(false);
-    setPatient(id);
-    setMessages([]);
     setFiles([]);
     setError("");
     setInput("");
+    retryTurn.current = null;
+  }
+  function reset(subject = patient) {
+    selectionRequest.current?.abort();
+    setLoadingThread(false);
+    clearComposer();
+    remember(null);
+    setThread(null);
+    setOlder(null);
+    setPatient(subject);
+    setMessages([]);
+    setHistoryOpen(window.innerWidth >= 690);
+  }
+  async function openThread(id, refresh = false) {
+    selectionRequest.current?.abort();
+    const controller = new AbortController();
+    selectionRequest.current = controller;
+    if (!refresh) clearComposer();
+    setLoadingThread(true);
+    setError("");
+    try {
+      const result = await call("/chat-threads/" + id, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      remember(id);
+      setThread(result.thread);
+      setPatient(
+        result.thread.patientId
+          ? { id: result.thread.patientId, name: result.thread.patientName }
+          : null,
+      );
+      setMessages(flatten(result.items));
+      setOlder(result.older);
+      if (
+        !refresh &&
+        (window.innerWidth < 690 ||
+          (document.querySelector(".chat-layout")?.clientWidth ?? 0) < 575)
+      )
+        setHistoryOpen(false);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        if (err.status === 404 && !thread) remember(null);
+        else setError(err.message);
+      }
+    } finally {
+      if (!controller.signal.aborted) setLoadingThread(false);
+    }
+  }
+  useEffect(() => {
+    const id = sessionStorage.getItem(storageKey);
+    if (!selection?.id && id) void openThread(id);
+  }, []);
+  useEffect(() => {
+    if (!thread?.busy || busy || loadingThread) return;
+    const clock = setTimeout(() => openThread(thread.id, true), 2400);
+    return () => clearTimeout(clock);
+  }, [thread, busy, loadingThread]);
+  async function loadOlder() {
+    if (!older || loadingThread || !thread) return;
+    const controller = new AbortController();
+    selectionRequest.current = controller;
+    setLoadingThread(true);
+    try {
+      const result = await call(
+        "/chat-threads/" + thread.id + "?before=" + older,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      prependScroll.current = panel.current?.scrollHeight ?? null;
+      setMessages((previous) => [...flatten(result.items), ...previous]);
+      setOlder(result.older);
+    } catch (err) {
+      if (!controller.signal.aborted) setError(err.message);
+    } finally {
+      if (!controller.signal.aborted) setLoadingThread(false);
+    }
+  }
+  async function rename(item, title) {
+    const next = await call("/chat-threads/" + item.id, {
+      method: "PATCH",
+      data: { title },
+    });
+    if (thread?.id === item.id) setThread(next);
+    history.refresh();
+  }
+  async function remove(item) {
+    await call("/chat-threads/" + item.id, { method: "DELETE" });
+    if (thread?.id === item.id) reset();
+    history.refresh();
   }
   const actionLock = useRef(false);
   function updateAction(index, changes) {
     setMessages((old) =>
       old.map((item, i) => (i === index ? { ...item, ...changes } : item)),
     );
+  }
+  async function storeOutcome(index, outcome) {
+    const turnId = messages[index].turnId;
+    updateAction(index, { ...outcome, action: null });
+    if (thread?.id && turnId) {
+      try {
+        await call("/chat-threads/" + thread.id + "/turns/" + turnId, {
+          method: "PATCH",
+          data: outcome,
+        });
+      } catch (err) {
+        setError(
+          "A ação já foi processada, mas não consegui atualizar o histórico. " +
+            err.message,
+        );
+      }
+    }
   }
   async function confirmAction(index, action, consent) {
     if (actionLock.current) return;
@@ -166,8 +274,7 @@ export function Chat({
               ? "/consultas"
               : "/consultas/" + saved.id
             : "/configuracoes");
-      updateAction(index, {
-        action: null,
+      await storeOutcome(index, {
         answer:
           action.kind === "approval"
             ? "Anamnese aprovada."
@@ -195,7 +302,7 @@ export function Chat({
     }
   }
   function addFiles(incoming) {
-    if (active.current || busy) return;
+    if (active.current || busy || loadingThread) return;
     setError("");
     const next = [...files];
     const extensions = new Set(attachmentAccept.split(","));
@@ -236,36 +343,13 @@ export function Chat({
       clean.length > 1200 ||
       active.current ||
       actionLock.current ||
-      voiceBusy
+      voiceBusy ||
+      loadingThread ||
+      thread?.busy
     )
       return;
     const controller = new AbortController();
     active.current = controller;
-    const history = messages
-      .flatMap((item, index) => {
-        if (item.role !== "user") return [];
-        const reply = messages[index + 1];
-        return [
-          {
-            question: item.text,
-            answer:
-              reply?.role === "assistant"
-                ? reply.answer.slice(0, 4000)
-                : undefined,
-            references:
-              reply?.role === "assistant"
-                ? [...(reply.sources ?? []), ...(reply.attachments ?? [])]
-                    .slice(-8)
-                    .map(({ patientId, visitId, segmentId }) => ({
-                      patientId,
-                      visitId,
-                      segmentId,
-                    }))
-                : undefined,
-          },
-        ];
-      })
-      .slice(-6);
     setMessages((old) => [
       ...old.map((item) =>
         item.action
@@ -295,8 +379,28 @@ export function Chat({
         question: clean,
         page: location.pathname,
         ...(patient ? { patientId: patient.id } : {}),
-        history,
       };
+      const saved =
+        thread ??
+        (await call("/chat-threads", {
+          method: "POST",
+          signal: controller.signal,
+          data: {
+            id: crypto.randomUUID(),
+            title: clean.replace(/\s+/g, " ").slice(0, 90),
+            ...(patient ? { patientId: patient.id } : {}),
+          },
+        }));
+      if (active.current !== controller) return;
+      remember(saved.id);
+      setThread(saved);
+      const requestId =
+        retryTurn.current?.threadId === saved.id &&
+        retryTurn.current.question === clean
+          ? retryTurn.current.requestId
+          : crypto.randomUUID();
+      retryTurn.current = { threadId: saved.id, question: clean, requestId };
+      Object.assign(payload, { threadId: saved.id, requestId });
       let data = payload;
       if (files.length) {
         data = new FormData();
@@ -309,6 +413,8 @@ export function Chat({
         data,
       });
       if (active.current === controller) {
+        retryTurn.current = null;
+        history.refresh();
         setFiles([]);
         setMessages((old) => [...old, { role: "assistant", ...result }]);
       }
@@ -358,8 +464,19 @@ export function Chat({
         </span>
         <div>
           <strong>Assistente Geminesis</strong>
-          <small>Prontuário e recursos do espaço</small>
+          <small title={thread?.title}>
+            {thread?.title ?? "Prontuário e recursos do espaço"}
+          </small>
         </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Histórico de conversas"
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen((open) => !open)}
+        >
+          <PanelLeft size={17} />
+        </button>
         <button
           className="icon-button chat-grip"
           aria-label="Mover janela. Use as setas para mover e Shift com as setas para redimensionar"
@@ -392,210 +509,264 @@ export function Chat({
           <X size={18} />
         </button>
       </div>
-      <div className="chat-scope">
-        <BookOpen size={15} />
-        <PatientPicker
-          call={call}
-          value={patient}
-          onChange={reset}
-          placeholder="Todo o espaço"
-          allowEmpty
-        />
-      </div>
-      <div className="chat-body" ref={panel}>
-        {!messages.length && (
-          <div className="chat-welcome">
-            <span>
-              <MessageSquare size={24} />
-            </span>
-            <h2>Como posso ajudar?</h2>
-            <p>
-              Pergunte sobre um paciente, um trecho de consulta ou como usar a
-              plataforma.
-            </p>
-            <div>
-              {prompts.map((prompt) => (
-                <Button
-                  disabled={busy}
-                  key={prompt}
-                  onClick={() => submit(prompt)}
-                >
-                  {prompt}
-                </Button>
-              ))}
-            </div>
-          </div>
+      <div className={"chat-layout " + (historyOpen ? "history-open" : "")}>
+        {historyOpen && (
+          <ChatHistory
+            active={thread?.id}
+            search={search}
+            setSearch={setSearch}
+            page={history}
+            select={openThread}
+            start={() => reset()}
+            busy={busy || voiceBusy || loadingThread}
+            rename={rename}
+            remove={remove}
+          />
         )}
-        {messages.map((item, i) => (
-          <div className={"message " + item.role} key={i}>
-            {item.role === "user" ? (
-              <>
-                {item.text}
-                <PendingFiles files={item.uploaded ?? []} />
-              </>
-            ) : (
-              <>
-                <span className="answer-label">
-                  <Sparkles size={14} />
-                  {item.mode === "local"
-                    ? "Busca textual"
-                    : "Assistente clínico"}
-                </span>
-                <p>{item.answer}</p>
-                {item.action && (
-                  <ChatAction
-                    key={item.action.path}
-                    action={item.action}
-                    busy={busy}
-                    onCancel={() =>
-                      updateAction(i, {
-                        action: null,
-                        answer: "Ação cancelada.",
-                      })
-                    }
-                    onConfirm={(consent) =>
-                      confirmAction(i, item.action, consent)
-                    }
-                  />
-                )}
-                <ChatFiles files={item.attachments} base={base} />
-                {item.providerError && (
-                  <small className="provider-error">{item.providerError}</small>
-                )}
-                {!!item.sources.length && (
-                  <div className="references">
-                    {item.sources.map((source, n) => (
-                      <button
-                        key={n}
-                        onClick={() => {
-                          go(
-                            source.target ||
-                              (source.visitId
-                                ? "/consultas/" +
-                                  source.visitId +
-                                  (source.start == null
-                                    ? ""
-                                    : "?t=" + source.start)
-                                : "/pacientes/" + source.patientId),
-                          );
-                          close();
-                        }}
-                      >
-                        <span>
-                          <strong>
-                            {source.citation ?? n + 1}.{" "}
-                            {source.patientName
-                              ? source.patientName + " · "
-                              : ""}
-                            {source.kind}
-                          </strong>
-                          {source.date && (
-                            <small>
-                              <Clock3 size={11} />
-                              {date(source.date)}
-                              {source.start == null
-                                ? ""
-                                : " · " + time(source.start)}
-                            </small>
-                          )}
-                        </span>
-                        <span>{source.excerpt}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </>
+        <div className="chat-main">
+          <div className="chat-scope">
+            <BookOpen size={15} />
+            <PatientPicker
+              call={call}
+              value={patient}
+              onChange={(subject) => {
+                if (
+                  !busy &&
+                  !voiceBusy &&
+                  !loadingThread &&
+                  (subject?.id ?? null) !== (patient?.id ?? null)
+                )
+                  reset(subject);
+              }}
+              placeholder="Todo o espaço"
+              allowEmpty
+            />
+          </div>
+          <div className="chat-body" ref={panel}>
+            {older && (
+              <Button
+                type="button"
+                onClick={loadOlder}
+                disabled={loadingThread || busy}
+              >
+                Carregar mensagens anteriores
+              </Button>
             )}
+            {loadingThread && !messages.length && <Loading />}
+            {!messages.length && !loadingThread && !thread?.busy && (
+              <div className="chat-welcome">
+                <span>
+                  <MessageSquare size={24} />
+                </span>
+                <h2>Como posso ajudar?</h2>
+                <p>
+                  Pergunte sobre um paciente, um trecho de consulta ou como usar
+                  a plataforma.
+                </p>
+                <div>
+                  {prompts.map((prompt) => (
+                    <Button
+                      disabled={busy}
+                      key={prompt}
+                      onClick={() => submit(prompt)}
+                    >
+                      {prompt}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {messages.map((item, i) => (
+              <div className={"message " + item.role} key={i}>
+                {item.role === "user" ? (
+                  <>
+                    {item.text}
+                    <PendingFiles files={item.uploaded ?? []} />
+                  </>
+                ) : (
+                  <>
+                    <span className="answer-label">
+                      <Sparkles size={14} />
+                      {item.mode === "local"
+                        ? "Busca textual"
+                        : "Assistente clínico"}
+                    </span>
+                    <p>{item.answer}</p>
+                    {item.pendingOutcome && (
+                      <small>
+                        {item.actionTitle}. Peça uma nova prévia para executar.
+                      </small>
+                    )}
+                    {item.action && (
+                      <ChatAction
+                        key={item.action.path}
+                        action={item.action}
+                        busy={busy}
+                        onCancel={() =>
+                          storeOutcome(i, {
+                            answer: "Ação cancelada.",
+                            attachments: [],
+                            sources: [],
+                          })
+                        }
+                        onConfirm={(consent) =>
+                          confirmAction(i, item.action, consent)
+                        }
+                      />
+                    )}
+                    <ChatFiles files={item.attachments} base={base} />
+                    {item.providerError && (
+                      <small className="provider-error">
+                        {item.providerError}
+                      </small>
+                    )}
+                    {!!item.sources.length && (
+                      <div className="references">
+                        {item.sources.map((source, n) => (
+                          <button
+                            key={n}
+                            onClick={() => {
+                              go(
+                                source.target ||
+                                  (source.visitId
+                                    ? "/consultas/" +
+                                      source.visitId +
+                                      (source.start == null
+                                        ? ""
+                                        : "?t=" + source.start)
+                                    : "/pacientes/" + source.patientId),
+                              );
+                              close();
+                            }}
+                          >
+                            <span>
+                              <strong>
+                                {source.citation ?? n + 1}.{" "}
+                                {source.patientName
+                                  ? source.patientName + " · "
+                                  : ""}
+                                {source.kind}
+                              </strong>
+                              {source.date && (
+                                <small>
+                                  <Clock3 size={11} />
+                                  {date(source.date)}
+                                  {source.start == null
+                                    ? ""
+                                    : " · " + time(source.start)}
+                                </small>
+                              )}
+                            </span>
+                            <span>{source.excerpt}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            ))}
+            {(busy || thread?.busy) && (
+              <div className="message assistant">
+                <span className="spinner" /> Consultando o histórico…
+              </div>
+            )}
+            <ErrorBox error={error} />
           </div>
-        ))}
-        {busy && (
-          <div className="message assistant">
-            <span className="spinner" /> Consultando o histórico…
-          </div>
-        )}
-        <ErrorBox error={error} />
-      </div>
-      <form
-        className="chat-form"
-        onDragOver={(event) => {
-          if (event.dataTransfer.types.includes("Files"))
-            event.preventDefault();
-        }}
-        onDrop={(event) => {
-          if (event.dataTransfer.files.length) {
-            event.preventDefault();
-            addFiles([...event.dataTransfer.files]);
-          }
-        }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit(input);
-        }}
-      >
-        <VoicePanel voice={voice} />
-        <PendingFiles
-          files={files}
-          busy={busy}
-          onRemove={(index) =>
-            setFiles((old) => old.filter((_, i) => i !== index))
-          }
-        />
-        {tooLong && (
-          <p className="voice-error" role="status">
-            A gravação gerou {input.length} caracteres. Revise a pergunta até o
-            limite de 1.200 para enviar.
-          </p>
-        )}
-        <div className="chat-composer">
-          <ChatFilePicker disabled={busy || voiceBusy} onPick={addFiles} />
-          <Textarea
-            rows={2}
-            placeholder="Digite ou grave sua pergunta…"
-            aria-label="Sua pergunta"
-            value={input}
-            maxLength={1200}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                submit(input);
+          <form
+            className="chat-form"
+            onDragOver={(event) => {
+              if (event.dataTransfer.types.includes("Files"))
+                event.preventDefault();
+            }}
+            onDrop={(event) => {
+              if (event.dataTransfer.files.length) {
+                event.preventDefault();
+                addFiles([...event.dataTransfer.files]);
               }
             }}
-          />
-          <Button
-            type="button"
-            aria-label={
-              voice.phase === "recording"
-                ? "Encerrar gravação"
-                : "Gravar pergunta"
-            }
-            title={
-              voice.phase === "recording"
-                ? "Encerrar gravação"
-                : "Gravar pergunta"
-            }
-            aria-pressed={voice.phase === "recording"}
-            disabled={voiceBusy && voice.phase !== "recording"}
-            onClick={voice.phase === "recording" ? voice.stop : voice.start}
-            icon={voice.phase === "recording" ? Square : Mic}
-            className={voice.phase === "recording" ? "voice-live" : ""}
-          />
-          <button
-            type="submit"
-            className="button primary"
-            disabled={
-              (!input.trim() && !files.length) || tooLong || busy || voiceBusy
-            }
-            aria-label="Enviar pergunta"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit(input);
+            }}
           >
-            <ArrowUp size={17} />
-          </button>
+            <VoicePanel voice={voice} />
+            <PendingFiles
+              files={files}
+              busy={busy}
+              onRemove={(index) =>
+                setFiles((old) => old.filter((_, i) => i !== index))
+              }
+            />
+            {tooLong && (
+              <p className="voice-error" role="status">
+                A gravação gerou {input.length} caracteres. Revise a pergunta
+                até o limite de 1.200 para enviar.
+              </p>
+            )}
+            <div className="chat-composer">
+              <ChatFilePicker
+                disabled={busy || voiceBusy || loadingThread}
+                onPick={addFiles}
+              />
+              <Textarea
+                rows={2}
+                placeholder="Digite ou grave sua pergunta…"
+                aria-label="Sua pergunta"
+                value={input}
+                disabled={loadingThread}
+                maxLength={1200}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    submit(input);
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                aria-label={
+                  voice.phase === "recording"
+                    ? "Encerrar gravação"
+                    : "Gravar pergunta"
+                }
+                title={
+                  voice.phase === "recording"
+                    ? "Encerrar gravação"
+                    : "Gravar pergunta"
+                }
+                aria-pressed={voice.phase === "recording"}
+                disabled={
+                  loadingThread || (voiceBusy && voice.phase !== "recording")
+                }
+                onClick={voice.phase === "recording" ? voice.stop : voice.start}
+                icon={voice.phase === "recording" ? Square : Mic}
+                className={voice.phase === "recording" ? "voice-live" : ""}
+              />
+              <button
+                type="submit"
+                className="button primary"
+                disabled={
+                  (!input.trim() && !files.length) ||
+                  tooLong ||
+                  busy ||
+                  voiceBusy ||
+                  loadingThread ||
+                  thread?.busy
+                }
+                aria-label="Enviar pergunta"
+              >
+                <ArrowUp size={17} />
+              </button>
+            </div>
+          </form>
         </div>
-      </form>
+      </div>
     </aside>
   );
 }

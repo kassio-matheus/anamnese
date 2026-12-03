@@ -400,31 +400,38 @@ export async function embed(org, items) {
     .map((entry) => entry.embedding);
 }
 
-export function assistantTurn(org, input, tools, instructions) {
-  return openai("responses", keyFor(org), {
-    model: org.ai_model,
-    store: false,
-    input,
-    instructions,
-    tools,
-    include: ["reasoning.encrypted_content"],
-    max_output_tokens: 2200,
-    parallel_tool_calls: false,
-    text: {
-      format: {
-        type: "json_schema",
-        name: "resposta",
-        strict: true,
-        schema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["answer", "sourceIds"],
-          properties: {
-            answer: { type: "string" },
-            sourceIds: { type: "array", items: { type: "integer" } },
+export function assistantTurn(org, input, tools, instructions, signal) {
+  return openai(
+    "responses",
+    keyFor(org),
+    {
+      model: org.ai_model,
+      store: false,
+      input,
+      instructions,
+      tools,
+      include: ["reasoning.encrypted_content"],
+      max_output_tokens: 2200,
+      parallel_tool_calls: false,
+      text: {
+        format: {
+          type: "json_schema",
+          name: "resposta",
+          strict: true,
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["answer", "sourceIds", "attachmentContext"],
+            properties: {
+              answer: { type: "string" },
+              attachmentContext: { type: "string" },
+              sourceIds: { type: "array", items: { type: "integer" } },
+            },
           },
         },
       },
     },
-  });
+    90000,
+    signal,
+  );
 }

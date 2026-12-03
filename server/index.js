@@ -1,4 +1,15 @@
 import {
+  beginTurn,
+  deleteThread,
+  finishTurn,
+  releaseTurn,
+  renameThread,
+  saveOutcome,
+  showThread,
+  startThread,
+  threadList,
+} from "./chat-threads.js";
+import {
   uuid,
   string,
   opt,
@@ -116,7 +127,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.5.1" });
+  res.json({ status: "ok", version: "0.6.0" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -642,6 +653,104 @@ org.post(
     }
   },
 );
+const threadOwner = (req) => [
+  req.org.id,
+  req.user.id,
+  uuid.parse(req.params.threadId),
+];
+org.get("/chat-threads", async (req, res) =>
+  res.json(
+    await threadList(req.org.id, req.user.id, pageInput.parse(req.query)),
+  ),
+);
+org.post("/chat-threads", writeThrottle, async (req, res) => {
+  const {
+    id,
+    title,
+    patientId: subject,
+  } = z
+    .object({ id: uuid, title: string(90), patientId: uuid.optional() })
+    .parse(req.body);
+  const person = subject ? await patient(req.org.id, subject) : undefined;
+  res.status(201).json(
+    await startThread(req.org.id, req.user.id, {
+      id,
+      title,
+      patient: person,
+    }),
+  );
+});
+org.get("/chat-threads/:threadId", async (req, res) => {
+  const { before } = z
+    .object({
+      before: z
+        .string()
+        .regex(/^\d{1,18}$/)
+        .optional(),
+    })
+    .parse(req.query);
+  res.json(await showThread(threadOwner(req), before));
+});
+org.patch("/chat-threads/:threadId", writeThrottle, async (req, res) => {
+  const { title } = z.object({ title: string(90) }).parse(req.body);
+  res.json(await renameThread(threadOwner(req), title));
+});
+org.delete("/chat-threads/:threadId", writeThrottle, async (req, res) => {
+  await deleteThread(threadOwner(req));
+  res.json({ ok: true });
+});
+const outcomeInput = z.object({
+  answer: string(600),
+  sources: z
+    .array(
+      z.object({
+        kind: string(60),
+        excerpt: string(300),
+        target: z
+          .string()
+          .max(250)
+          .regex(
+            /^\/(?:pacientes|consultas|configuracoes)(?:$|\/[A-Za-z0-9-]+$)/,
+          ),
+        visitId: uuid.optional(),
+        patientId: uuid.optional(),
+      }),
+    )
+    .max(1)
+    .default([]),
+  attachments: z
+    .array(
+      z.object({
+        type: z.enum(["pdf", "image", "audio", "text", "csv"]),
+        title: string(100),
+        description: z.string().max(250).optional(),
+        path: z
+          .string()
+          .max(500)
+          .regex(
+            /^\/visits\/[0-9a-f-]{36}\/(?:pdf|audio|files\/(?:imagem|transcricao))$/i,
+          ),
+        visitId: uuid,
+        patientId: uuid.optional(),
+        patientName: z.string().max(160).nullish(),
+      }),
+    )
+    .max(4)
+    .default([]),
+});
+org.patch(
+  "/chat-threads/:threadId/turns/:turnId",
+  writeThrottle,
+  async (req, res) => {
+    await saveOutcome(
+      threadOwner(req),
+      uuid.parse(req.params.turnId),
+      outcomeInput.parse(req.body),
+    );
+    res.json({ ok: true });
+  },
+);
+
 const chatUpload = multer({
   limits: {
     files: 3,
@@ -652,6 +761,8 @@ const chatUpload = multer({
   },
 }).array("attachments", 3);
 const chatInput = z.object({
+  threadId: uuid.optional(),
+  requestId: uuid.optional(),
   question: string(1200),
   page: z.string().max(250).optional(),
   patientId: uuid.optional(),
@@ -691,24 +802,69 @@ org.post("/chat", throttle(60000, 18), chatUpload, async (req, res) => {
       409,
       "Conecte a OpenAI em Configurações para analisar os anexos.",
     );
+  if (input.threadId && !input.requestId)
+    throw httpError(422, "Informe o identificador da mensagem.");
+  const owner = input.threadId
+    ? [req.org.id, req.user.id, input.threadId]
+    : null;
   const controller = new AbortController();
   const close = () => {
-    if (!res.writableEnded) controller.abort();
+    if (!owner && !res.writableEnded) controller.abort();
   };
+  const signal = AbortSignal.any([
+    controller.signal,
+    AbortSignal.timeout(165000),
+  ]);
   res.once("close", close);
+  let claimed = false;
   try {
+    if (owner) {
+      const turn = await beginTurn(owner, input.requestId, input.question);
+      if (turn.saved)
+        return res.json({ ...turn.saved, turnId: input.requestId });
+      claimed = true;
+      input.history = turn.history;
+      input.patientId = turn.thread.patientId ?? undefined;
+    }
     const uploads = await prepareAssistantUploads(
       req.org,
       files,
       validateAudio,
-      controller.signal,
+      signal,
     );
-    const result = await ask(req.org, req.user, { ...input, uploads });
-    if (!controller.signal.aborted) res.json(result);
+    const { attachmentContext, ...result } = await ask(req.org, req.user, {
+      ...input,
+      uploads,
+      signal,
+    });
+    if (owner) {
+      await finishTurn(owner, input.requestId, {
+        question: input.question,
+        reply: result,
+        uploaded: uploads.map(({ name }, index) => ({
+          name,
+          size: files[index].size,
+          lastModified: 0,
+        })),
+        attachmentContext: [
+          attachmentContext,
+          ...uploads.map(({ name, part }) =>
+            part.type === "input_text" ? part.text.slice(0, 2500) : name,
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 6000),
+      });
+      claimed = false;
+    }
+    if (!res.destroyed && !controller.signal.aborted)
+      res.json({ ...result, ...(owner ? { turnId: input.requestId } : {}) });
   } catch (error) {
-    if (!controller.signal.aborted) throw error;
+    if (!res.destroyed && !controller.signal.aborted) throw error;
   } finally {
     res.off("close", close);
+    if (claimed) await releaseTurn(owner, input.requestId);
   }
 });
 
