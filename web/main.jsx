@@ -6,7 +6,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useRef,
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,6 +25,7 @@ import { Patient, Patients } from "./patients";
 import { Consultation } from "./consultation";
 import { NewVisit } from "./new-visit";
 import { Settings } from "./settings";
+import { WorkspaceSync, useWorkspaceSync } from "./workspace-sync";
 const Chat = lazy(() => import("./chat"));
 
 const nav = [
@@ -34,6 +34,11 @@ const nav = [
   ["/consultas", "Consultas", ClipboardList],
   ["/configuracoes", "Configurações", Settings2],
 ];
+const workspaceKeys = ["clinica", "copia", "demo"];
+const workspaceId = (value) =>
+  /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value ?? "")
+    ? value
+    : undefined;
 
 function App() {
   const [config, setConfig] = useState(null);
@@ -45,35 +50,36 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [chat, setChat] = useState(null);
   const [dataVersion, setDataVersion] = useState(0);
-  const demoSelection = useRef();
-  const forcePublic = useRef(
-    new URLSearchParams(location.search).get("demo") === "1",
-  );
-  const reloadMe = useCallback(async (preferredDemo) => {
+  const reloadMe = useCallback(async () => {
     try {
       const access =
         new URLSearchParams(location.hash.slice(1)).get("acesso") || undefined;
-      const savedOrg = localStorage.getItem("geminios.org");
-      const preferredOrg = /^[a-f0-9-]{36}$/i.test(savedOrg ?? "")
-        ? savedOrg
-        : undefined;
+      const params = new URLSearchParams(location.search);
+      const preferredOrg = workspaceId(localStorage.getItem("geminios.org"));
       const result = await request("/workspace", {
         method: "POST",
         data: {
           access,
           preferredOrg,
-          publicDemo: forcePublic.current,
-          preferredDemo: preferredDemo ?? demoSelection.current,
+          privateWorkspace: params.get("clinica") === "1",
+          preferredDemo: workspaceId(params.get("copia")),
         },
       });
-      if (access)
-        history.replaceState(null, "", location.pathname + location.search);
-      if (!result.demo) localStorage.setItem("geminios.org", result.id);
-      demoSelection.current = result.demoSpaces?.some(
-        (space) => space.id === result.id && !space.current,
-      )
-        ? result.id
-        : undefined;
+      if (!result.demo) {
+        localStorage.setItem("geminios.org", result.id);
+        params.set("clinica", "1");
+        params.delete("demo");
+      } else {
+        params.delete("clinica");
+      }
+      if (result.demo && !result.publicDemo) params.set("copia", result.id);
+      else params.delete("copia");
+      const query = params.toString();
+      const resolvedRoute = location.pathname + (query ? "?" + query : "");
+      if (access || resolvedRoute !== location.pathname + location.search) {
+        history.replaceState(null, "", resolvedRoute);
+        setRoute(resolvedRoute);
+      }
       setProblem("");
       setOrganization(result);
       return true;
@@ -98,12 +104,14 @@ function App() {
     (path, options) => request(base + path, options),
     [base],
   );
+  const sync = useWorkspaceSync(organization?.id, call);
   const go = useCallback((path) => {
-    if (forcePublic.current) {
-      const target = new URL(path, location.origin);
-      target.searchParams.set("demo", "1");
-      path = target.pathname + target.search;
+    const target = new URL(path, location.origin);
+    const mode = new URLSearchParams(location.search);
+    for (const key of workspaceKeys) {
+      if (mode.has(key)) target.searchParams.set(key, mode.get(key));
     }
+    path = target.pathname + target.search;
     if (path !== location.pathname + location.search)
       history.pushState(null, "", path);
     setRoute(path);
@@ -175,7 +183,7 @@ function App() {
   else if (path === "/configuracoes")
     content = <Settings call={call} config={config} reloadMe={reloadMe} />;
   else content = <Dashboard call={call} go={go} openChat={() => setChat({})} />;
-  return (
+  const shell = (
     <div className="app-shell">
       {mobileMenu && (
         <button
@@ -208,13 +216,13 @@ function App() {
               <Building2 size={17} />
             </span>
             <span>
-              <strong>{organization.name}</strong>
+              <strong>{sync.name ?? organization.name}</strong>
               <small>
                 {organization.publicDemo
                   ? "Demonstração compartilhada"
                   : organization.demo
-                    ? "Demonstração"
-                    : organization.userName}
+                    ? "Cópia anterior"
+                    : "Clínica privada"}
               </small>
             </span>
           </div>
@@ -223,11 +231,11 @@ function App() {
               className="demo-space-picker"
               aria-label="Escolher cópia da demonstração"
               value={organization.id}
-              onChange={async (event) => {
-                if (await reloadMe(event.target.value)) {
-                  setChat(null);
-                  go("/");
-                }
+              onChange={(event) => {
+                const selected = organization.demoSpaces.find(
+                  (space) => space.id === event.target.value,
+                );
+                location.assign(selected.current ? "/" : "/?copia=" + selected.id);
               }}
             >
               {organization.demoSpaces.map((space) => (
@@ -244,6 +252,14 @@ function App() {
                 </option>
               ))}
             </select>
+          )}
+          {(!organization.demo || organization.canOpenPrivate) && (
+            <a
+              className="workspace-mode-link"
+              href={organization.demo ? "/?clinica=1" : "/"}
+            >
+              {organization.demo ? "Abrir minha clínica" : "Abrir espaço compartilhado"}
+            </a>
           )}
         </div>
         <nav className="nav">
@@ -343,6 +359,7 @@ function App() {
       )}
     </div>
   );
+  return <WorkspaceSync.Provider value={sync}>{shell}</WorkspaceSync.Provider>;
 }
 
 createRoot(document.getElementById("root")).render(<App />);

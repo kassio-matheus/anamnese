@@ -166,6 +166,56 @@ export const initialize = () =>
     CREATE INDEX IF NOT EXISTS visits_status_cursor ON geminios.visits(org_id,status,created_at DESC,id DESC);
     CREATE INDEX IF NOT EXISTS memberships_user ON geminios.memberships(user_id,org_id);
     CREATE INDEX IF NOT EXISTS sources_search ON geminios.sources USING gin (to_tsvector('portuguese', body));
+    CREATE TABLE IF NOT EXISTS geminios.workspace_versions (
+      org_id uuid PRIMARY KEY REFERENCES geminios.organizations ON DELETE CASCADE,
+      patients bigint NOT NULL DEFAULT 0,
+      visits bigint NOT NULL DEFAULT 0,
+      settings bigint NOT NULL DEFAULT 0
+    );
+    CREATE OR REPLACE FUNCTION geminios.advance_workspace_version() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    DECLARE
+      workspace uuid;
+      resource text := TG_ARGV[0];
+    BEGIN
+      IF TG_TABLE_NAME = 'organizations' THEN
+        workspace := NEW.id;
+      ELSIF TG_OP = 'DELETE' THEN
+        workspace := OLD.org_id;
+      ELSE
+        workspace := NEW.org_id;
+      END IF;
+      IF EXISTS (SELECT 1 FROM geminios.organizations WHERE id=workspace) THEN
+        INSERT INTO geminios.workspace_versions(org_id,patients,visits,settings)
+          VALUES(workspace,(resource='patients')::int,(resource='visits')::int,(resource='settings')::int)
+        ON CONFLICT(org_id) DO UPDATE SET
+          patients=workspace_versions.patients+EXCLUDED.patients,
+          visits=workspace_versions.visits+EXCLUDED.visits,
+          settings=workspace_versions.settings+EXCLUDED.settings;
+      END IF;
+      RETURN NULL;
+    END $$;
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='workspace_visits_version' AND tgrelid='geminios.visits'::regclass) THEN
+        CREATE CONSTRAINT TRIGGER workspace_visits_version
+          AFTER INSERT OR DELETE OR UPDATE OF status,title,patient_name,revision
+          ON geminios.visits DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW EXECUTE FUNCTION geminios.advance_workspace_version('visits');
+        CREATE CONSTRAINT TRIGGER workspace_patients_version
+          AFTER INSERT OR UPDATE OR DELETE ON geminios.patient_details DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW EXECUTE FUNCTION geminios.advance_workspace_version('patients');
+        CREATE CONSTRAINT TRIGGER workspace_fields_version
+          AFTER INSERT OR UPDATE OR DELETE ON geminios.patient_fields DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW EXECUTE FUNCTION geminios.advance_workspace_version('patients');
+        CREATE CONSTRAINT TRIGGER workspace_import_version
+          AFTER INSERT ON geminios.demo_data_imports DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW EXECUTE FUNCTION geminios.advance_workspace_version('patients');
+        CREATE CONSTRAINT TRIGGER workspace_settings_version
+          AFTER UPDATE OF name,kind,details,ai_key,ai_model ON geminios.organizations DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW EXECUTE FUNCTION geminios.advance_workspace_version('settings');
+      END IF;
+    END $$;
   `);
   });
 

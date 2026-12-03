@@ -2888,3 +2888,10 @@ label.check-field {
 }
 
 .demo-space-picker { width: 100%; margin-top: 6px; font-size: 12px; }
+.workspace-mode-link {
+  display: block;
+  padding: 6px 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.workspace-mode-link:hover { color: var(--primary); }

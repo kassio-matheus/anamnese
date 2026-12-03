@@ -6,7 +6,9 @@ import { useState } from "react";
 import { Button, ErrorBox, Loading, Modal, TypeSelect, useLoad } from "./shared";
 
 export function Settings({ call, config, reloadMe }) {
-  const state = useLoad(() => call("/settings"), [call]);
+  const state = useLoad(() => call("/settings"), [call], {
+    resources: ["settings"],
+  });
   if (!state.value)
     return (
       <div className="page">
@@ -25,17 +27,23 @@ export function Settings({ call, config, reloadMe }) {
 }
 
 function SettingsForm({ call, config, data, refresh, reloadMe }) {
-  const [name, setName] = useState(data.name);
-  const [details, setDetails] = useState(data.details ?? {});
+  const [nameDraft, setName] = useState(null);
+  const [detailsDraft, setDetails] = useState(null);
   const [newField, setNewField] = useState({ label: "", prompt: "" });
-  const fields = useLoad(() => call("/patient-fields"), [call]);
-  const [kind, setKind] = useState(data.kind);
+  const fields = useLoad(() => call("/patient-fields"), [call], {
+    resources: ["patients"],
+  });
+  const [kindDraft, setKind] = useState(null);
   const [accessUrl, setAccessUrl] = useState("");
   const [removeKey, setRemoveKey] = useState(false);
   const [key, setKey] = useState("");
-  const [model, setModel] = useState(data.aiModel);
+  const [modelDraft, setModel] = useState(null);
   const [status, setStatus] = useState({ key: "", message: "", error: "" });
   const canEdit = data.role === "owner";
+  const name = nameDraft ?? data.name;
+  const kind = kindDraft ?? data.kind;
+  const details = detailsDraft ?? data.details ?? {};
+  const model = modelDraft ?? data.aiModel;
   async function action(key, handler, message) {
     setStatus({ key, message: "", error: "" });
     try {
@@ -80,6 +88,9 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
                   data: { name, kind, details },
                 });
                 await reloadMe();
+                setName(null);
+                setKind(null);
+                setDetails(null);
                 refresh();
               },
               "Organização atualizada.",
@@ -194,6 +205,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
                   data: { ...(key.trim() ? { key: key.trim() } : {}), model },
                 });
                 setKey("");
+                setModel(null);
                 refresh();
               },
               "Configuração da OpenAI salva.",

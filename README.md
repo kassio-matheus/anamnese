@@ -4,7 +4,7 @@ MVP do Hack IA++ para gravar consultas, revisar um rascunho de anamnese com aces
 
 ## Uso
 
-1. Abra o Geminesis para entrar diretamente na Clínica Geminesis experimental. Um navegador vinculado abre a clínica existente do usuário. Use **Configurações → Acesso da clínica** em um navegador vinculado para gerar um link pessoal de uso único para outro dispositivo. Navegadores sem vínculo abrem o mesmo espaço público de demonstração. Use `/?demo=1` para abrir esse espaço em um navegador já vinculado à clínica. Use dados fictícios.
+1. O endereço principal do Geminesis abre a demonstração compartilhada em todos os navegadores. Navegadores vinculados também podem abrir a clínica privada pelo botão **Abrir minha clínica**. Nessa clínica, use **Configurações → Acesso da clínica** para gerar um link pessoal de uso único para outro dispositivo. Use dados fictícios na demonstração.
 2. Use **Abrir demonstração** na Visão geral para abrir um caso fictício com três vozes, sem precisar de uma chave de API.
 3. Em **Configurações → OpenAI**, você pode cadastrar, trocar ou remover a chave daquele espaço e escolher o modelo de texto.
 4. Em **Nova consulta**, selecione ou cadastre o paciente, confirme a autorização e grave a consulta, envie um áudio ou cole uma transcrição. No modo com identificação de vozes, você pode anexar amostras consentidas do profissional, do paciente e do acompanhante. Use o roteiro para acompanhar as perguntas e marque trechos durante a gravação para saltar a eles na revisão. O painel flutuante mantém os controles disponíveis enquanto você navega no Geminesis com a aba aberta. Depois de enviar, o processamento continua no servidor.
@@ -20,7 +20,7 @@ O modo com vozes combina os rótulos e horários de `gpt-4o-transcribe-diarize` 
 
 A IA da demonstração funciona sem cota diária quando `DEMO_OPENAI_API_KEY` está configurada ou quando `DEMO_OPENAI_SOURCE_WORKSPACE` aponta para um espaço com chave. O espaço patrocinador fornece apenas a credencial do provedor. Os visitantes podem gravar e processar consultas, analisar anexos, revisar, aprovar, exportar e consultar os registros do próprio espaço de demonstração. Use dados fictícios.
 
-A demonstração compartilhada começa com a última publicação de dados fictícios do espaço designado. Uma vez criada, usa um único espaço persistente para todos os visitantes. Cadastros, campos personalizados e consultas são compartilhados entre dispositivos. Cópias anteriores ficam no seletor lateral de quem as criou ou vinculou. O histórico de conversas segue associado a cada conta.
+A demonstração compartilhada começa com a última publicação de dados fictícios do espaço designado. Uma vez criada, usa um único espaço persistente para todos os visitantes. Cadastros, campos personalizados e consultas são compartilhados entre dispositivos. As telas abertas sincronizam quando há alterações confirmadas no mesmo espaço, mantendo rascunhos em edição. Cópias anteriores ficam no seletor lateral de quem as criou ou vinculou. O histórico de conversas segue associado a cada conta.
 
 ## Desenvolvimento local
 

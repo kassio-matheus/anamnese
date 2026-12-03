@@ -159,6 +159,7 @@ export function NewVisit({ active, call, go, selected, questions }) {
   const settings = useLoad(
     () => (active ? call("/settings") : Promise.resolve(null)),
     [active, call],
+    { resources: active ? ["settings"] : [] },
   );
   const [person, setPerson] = useState(null);
   const [title, setTitle] = useState(initialTitle);

@@ -27,9 +27,20 @@ import {
   VisitPdfActions,
 } from "./shared";
 import { PatientForm } from "./patients";
+import { useWorkspaceRevision } from "./workspace-sync";
 
 export function Consultation({ id, call, base, go, config, startAt }) {
-  const state = useLoad(() => call("/visits/" + id), [call, id]);
+  const [editing, setEditing] = useState(false);
+  const [status, setStatus] = useState({
+    error: "",
+    pending: false,
+    action: "",
+  });
+  const state = useLoad(() => call("/visits/" + id), [call, id], {
+    resources: ["visits"],
+    paused: editing || status.pending,
+  });
+  const patientRevision = useWorkspaceRevision(["patients"]);
   const [person, setPerson] = useState(null);
   const [note, setNote] = useState(null),
     [speakers, setSpeakers] = useState({});
@@ -40,11 +51,6 @@ export function Consultation({ id, call, base, go, config, startAt }) {
   const [intake, setIntake] = useState([]);
   const [skipCustom, setSkipCustom] = useState([]);
   const [section, setSection] = useState(config.sections[0][0]);
-  const [status, setStatus] = useState({
-    error: "",
-    pending: false,
-    action: "",
-  });
   const [attached, setAttached] = useState(null);
   const [showCapture, setShowCapture] = useState(false);
   const audio = useRef(null);
@@ -59,7 +65,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
     return () => {
       active = false;
     };
-  }, [record?.patientId, call]);
+  }, [record?.patientId, call, patientRevision]);
   useEffect(() => {
     if (record) {
       setNote(record.note);
@@ -70,11 +76,10 @@ export function Consultation({ id, call, base, go, config, startAt }) {
       setExcludedSegments(record.excludedSegments ?? []);
     }
   }, [record]);
-  useEffect(() => {
-    if (!["queued", "processing"].includes(record?.status)) return;
-    const poll = setInterval(state.refresh, 2500);
-    return () => clearInterval(poll);
-  }, [record?.status, id]);
+  function edit(setter, value) {
+    setEditing(true);
+    setter(value);
+  }
   function seek(value) {
     if (!audio.current || value == null) return;
     audio.current.currentTime = value;
@@ -107,6 +112,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                 },
       });
       state.replace(result);
+      setEditing(false);
       setStatus({ error: "", pending: false, action });
     } catch (error) {
       setStatus({ error: error.message, pending: false, action: "" });
@@ -117,7 +123,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
     const next = entry.evidence.includes(id)
       ? entry.evidence.filter((existing) => existing !== id)
       : [...entry.evidence, id];
-    setNote({ ...note, [section]: { ...entry, evidence: next } });
+    edit(setNote, { ...note, [section]: { ...entry, evidence: next } });
   }
   if (!record)
     return (
@@ -144,7 +150,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
     (record.excludedSegments ?? []).some((id) => !excluded.has(id));
 
   function excludeTurn(id) {
-    setExcludedSegments((previous) => [...previous, id]);
+    edit(setExcludedSegments, (previous) => [...previous, id]);
     const detach = (entry) => ({
       ...entry,
       evidence: entry.evidence.filter((source) => source !== id),
@@ -162,7 +168,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
     else if (value.startsWith("voice:"))
       next[part.id] = { voice: value.slice(6) };
     else next[part.id] = { role: value.slice(5) };
-    setSpeakerOverrides(next);
+    edit(setSpeakerOverrides, next);
   }
 
   const capture = Object.fromEntries(
@@ -383,7 +389,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                           placeholder="Não informado na consulta"
                           onChange={(e) => {
                             const text = e.target.value;
-                            setIntake((old) => [
+                            edit(setIntake, (old) => [
                               ...old.filter((item) => item.id !== id),
                               { id, text, evidence: entry?.evidence ?? [] },
                             ]);
@@ -451,7 +457,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                           onFocus={() => setSection(key)}
                           maxLength={10000}
                           onChange={(e) =>
-                            setNote({
+                            edit(setNote, {
                               ...note,
                               [key]: { ...note[key], text: e.target.value },
                             })
@@ -519,7 +525,8 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                       <CheckField
                         checked={!skipCustom.includes(entry.id)}
                         onChange={(e) =>
-                          setSkipCustom(
+                          edit(
+                            setSkipCustom,
                             e.target.checked
                               ? skipCustom.filter((id) => id !== entry.id)
                               : [...skipCustom, entry.id],
@@ -612,7 +619,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                         value={speakers[voice] ?? "Não identificado"}
                         disabled={!canEditVoices || status.pending}
                         onChange={(e) =>
-                          setSpeakers({ ...speakers, [voice]: e.target.value })
+                          edit(setSpeakers, { ...speakers, [voice]: e.target.value })
                         }
                       >
                         {config.roles.map((role) => (
@@ -742,7 +749,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                           type="button"
                           className="link evidence-action"
                           onClick={() =>
-                            setExcludedSegments((previous) =>
+                            edit(setExcludedSegments, (previous) =>
                               previous.filter((id) => id !== part.id),
                             )
                           }

@@ -13,8 +13,18 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Button, ErrorBox, Loading } from "./shared";
+import { useWorkspaceRevision } from "./workspace-sync";
 
 export function usePage(call, endpoint, filters = {}) {
+  const revision = useWorkspaceRevision(
+    endpoint === "/patients"
+      ? ["patients"]
+      : endpoint.startsWith("/patients/")
+        ? ["patients", "visits"]
+        : endpoint === "/visits"
+          ? ["visits"]
+          : [],
+  );
   const key = JSON.stringify(filters);
   const [trail, setTrail] = useState({ key, cursors: [null] });
   const cursors = trail.key === key ? trail.cursors : [null];
@@ -47,7 +57,7 @@ export function usePage(call, endpoint, filters = {}) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [call, endpoint, key, cursor, identity]);
+  }, [call, endpoint, key, cursor, identity, revision]);
   const current = result.identity === identity ? result : {};
   const continuation = current.value?.next ?? current.value?.visits?.next;
   return {

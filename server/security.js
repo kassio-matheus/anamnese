@@ -53,15 +53,18 @@ function sessionValue(req, name) {
   return /^[A-Za-z0-9_-]{43}$/.test(value ?? "") ? value : null;
 }
 
-async function sessionAccount(value) {
+async function sessionAccount(value, orgId = null) {
   if (!value) return null;
   const {
     rows: [user],
   } = await query(
     `SELECT a.id,a.name,s.expires_at AS "expiresAt", a.email LIKE '%@workspace.geminesis.invalid' AS demo
      FROM geminios.accounts a JOIN geminios.sessions s ON s.user_id=a.id
-     WHERE s.token_hash=$1 AND s.expires_at>now()`,
-    [hash(value)],
+     WHERE s.token_hash=$1 AND s.expires_at>now()
+       AND ($2::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM geminios.memberships m WHERE m.user_id=a.id AND m.org_id=$2
+       ))`,
+    [hash(value), orgId],
   );
   return user;
 }
@@ -207,12 +210,11 @@ async function redeemWorkspaceAccess(req, res, access, preferredOrg) {
   )
     throw invalid();
   if (grant.use === "geminesis-demo-access") {
-    const visitor = await browserAccount(req);
-    if (visitor && !visitor.demo)
-      throw httpError(
-        409,
-        "Abra o link de demonstração em outro navegador ou em uma janela anônima.",
-      );
+    const current = await browserAccount(req);
+    const canOpenPrivate = Boolean(current && !current.demo);
+    const visitor = canOpenPrivate
+      ? await sessionAccount(sessionValue(req, publicCookieName))
+      : current;
     const value = token();
     const workspace = await transaction(async (q) => {
       const { rowCount } = await q(
@@ -237,9 +239,11 @@ async function redeemWorkspaceAccess(req, res, access, preferredOrg) {
       if (!visitor) await addSession(q, value, user.id, 365);
       return selected;
     });
-    if (!visitor) setBrowserCookie(res, value, 365);
-    return workspace;
+    if (!visitor)
+      setBrowserCookie(res, value, 365, canOpenPrivate ? publicCookieName : cookieName);
+    return { ...workspace, canOpenPrivate };
   }
+  const previousVisitor = await sessionAccount(sessionValue(req, cookieName));
   const value = token();
   const org = await transaction(async (q) => {
     const {
@@ -264,6 +268,11 @@ async function redeemWorkspaceAccess(req, res, access, preferredOrg) {
     await addSession(q, value, user.id, personalSessionDays);
     return workspace;
   });
+  if (previousVisitor?.demo && !sessionValue(req, publicCookieName)) {
+    const days = (previousVisitor.expiresAt.getTime() - Date.now()) / 86400000;
+    if (days > 0)
+      setBrowserCookie(res, sessionValue(req, cookieName), days, publicCookieName);
+  }
   setBrowserCookie(res, value, personalSessionDays);
   return org;
 }
@@ -296,61 +305,52 @@ export async function workspaceLink(req, orgId) {
 export async function openWorkspace(
   req,
   res,
-  { access, preferredOrg, preferredDemo, publicDemo = false },
+  { access, preferredOrg, preferredDemo, privateWorkspace = false },
 ) {
   if (access) return redeemWorkspaceAccess(req, res, access, preferredOrg);
   const normal = await browserAccount(req);
-  const user =
-    publicDemo && normal && !normal.demo
-      ? await sessionAccount(sessionValue(req, publicCookieName))
-      : normal;
-  if (user) {
-    const org = user.demo
-      ? await transaction((q) => demoWorkspace(q, user, preferredDemo))
-      : await accountWorkspace(query, user, preferredOrg);
+  const canOpenPrivate = Boolean(normal && !normal.demo);
+  if (privateWorkspace && canOpenPrivate) {
+    const org = await accountWorkspace(query, normal, preferredOrg);
     if (org) {
-      if (!user.demo) {
-        const value = sessionValue(req, cookieName);
-        const legacy = sessionValue(req, "geminios_session");
-        const current = legacy ? await sessionAccount(value) : user;
-        if (!current || current.id !== user.id) {
-          const tokenValue = token();
-          await addSession(query, tokenValue, user.id, personalSessionDays);
-          setBrowserCookie(res, tokenValue, personalSessionDays);
-        } else if (
-          value &&
-          current.expiresAt.getTime() - Date.now() < renewalWindow
-        ) {
-          const { rowCount } = await query(
-            "UPDATE geminios.sessions SET expires_at=greatest(expires_at,now()+$2*interval '1 day') WHERE token_hash=$1 AND expires_at>now()",
-            [hash(value), personalSessionDays],
-          );
-          if (rowCount) setBrowserCookie(res, value, personalSessionDays);
-        }
-        if (legacy)
-          res.clearCookie("geminios_session", {
-            httpOnly: true,
-            secure: cookieOptions.secure,
-            sameSite: "strict",
-            path: "/",
-          });
+      const value = sessionValue(req, cookieName);
+      const legacy = sessionValue(req, "geminios_session");
+      const current = legacy ? await sessionAccount(value) : normal;
+      if (!current || current.id !== normal.id) {
+        const tokenValue = token();
+        await addSession(query, tokenValue, normal.id, personalSessionDays);
+        setBrowserCookie(res, tokenValue, personalSessionDays);
+      } else if (
+        value &&
+        current.expiresAt.getTime() - Date.now() < renewalWindow
+      ) {
+        const { rowCount } = await query(
+          "UPDATE geminios.sessions SET expires_at=greatest(expires_at,now()+$2*interval '1 day') WHERE token_hash=$1 AND expires_at>now()",
+          [hash(value), personalSessionDays],
+        );
+        if (rowCount) setBrowserCookie(res, value, personalSessionDays);
       }
+      if (legacy) res.clearCookie("geminios_session", cookieOptions);
       return org;
     }
   }
+  const visitor = canOpenPrivate
+    ? await sessionAccount(sessionValue(req, publicCookieName))
+    : normal;
+  if (visitor?.demo) {
+    const workspace = await transaction((q) =>
+      demoWorkspace(q, visitor, preferredDemo),
+    );
+    return { ...workspace, canOpenPrivate };
+  }
   const value = token();
   const workspace = await transaction(async (q) => {
-    const visitor = await createDemoAccount(q);
-    await addSession(q, value, visitor.id, 365);
-    return demoWorkspace(q, visitor);
+    const account = await createDemoAccount(q);
+    await addSession(q, value, account.id, 365);
+    return demoWorkspace(q, account);
   });
-  setBrowserCookie(
-    res,
-    value,
-    365,
-    publicDemo && normal && !normal.demo ? publicCookieName : cookieName,
-  );
-  return workspace;
+  setBrowserCookie(res, value, 365, canOpenPrivate ? publicCookieName : cookieName);
+  return { ...workspace, canOpenPrivate };
 }
 
 export async function account(req, res, next) {
@@ -361,13 +361,11 @@ export async function account(req, res, next) {
     sessionValue(req, publicCookieName) &&
     /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(req.params.orgId ?? "")
   ) {
-    const { rowCount } = await query(
-      "SELECT 1 FROM geminios.public_demo_workspace WHERE org_id=$1",
-      [req.params.orgId],
+    const visitor = await sessionAccount(
+      sessionValue(req, publicCookieName),
+      req.params.orgId,
     );
-    if (rowCount)
-      user =
-        (await sessionAccount(sessionValue(req, publicCookieName))) ?? user;
+    if (visitor?.demo) user = visitor;
   }
   if (!user) throw httpError(401, "Recarregue a página para abrir seu espaço.");
   req.user = user;

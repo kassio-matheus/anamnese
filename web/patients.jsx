@@ -45,8 +45,11 @@ const emptyPatient = {
   notes: "",
 };
 export function PatientForm({ initial, capture, call, close, onSave }) {
+  const [baseline] = useState(initial);
   const [values, set] = useState({ ...emptyPatient, ...initial, ...capture });
-  const fields = useLoad(() => call("/patient-fields"), [call]);
+  const fields = useLoad(() => call("/patient-fields"), [call], {
+    resources: ["patients"],
+  });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const update = ({ target }) =>
@@ -56,11 +59,29 @@ export function PatientForm({ initial, capture, call, close, onSave }) {
     setPending(true);
     setError("");
     try {
+      let data = values;
+      if (baseline?.id) {
+        data = Object.fromEntries(
+          Object.keys(emptyPatient)
+            .filter((key) => values[key] !== (baseline[key] ?? ""))
+            .map((key) => [key, values[key]]),
+        );
+        for (const group of ["details", "custom"]) {
+          const changed = Object.entries(values[group] ?? {}).filter(
+            ([key, value]) => value !== (baseline[group]?.[key] ?? ""),
+          );
+          if (changed.length) data[group] = Object.fromEntries(changed);
+        }
+        if (!Object.keys(data).length) {
+          onSave(initial);
+          return;
+        }
+      }
       const record = await call(
         "/patients" + (initial?.id ? "/" + initial.id : ""),
         {
           method: initial?.id ? "PATCH" : "POST",
-          data: values,
+          data,
         },
       );
       onSave(record);
@@ -283,7 +304,9 @@ export function Patients({ call, go }) {
 }
 
 export function Patient({ call, id, go, openChat, base }) {
-  const state = useLoad(() => call("/patients/" + id), [call, id]);
+  const state = useLoad(() => call("/patients/" + id), [call, id], {
+    resources: ["patients"],
+  });
   const history = usePage(call, "/patients/" + id);
   const [edit, setEdit] = useState(false);
   const record = state.value?.patient;

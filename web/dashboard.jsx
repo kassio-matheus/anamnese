@@ -173,7 +173,9 @@ export function VisitTable({
 }
 
 export function Dashboard({ call, go, openChat }) {
-  const state = useLoad(() => call("/overview"), [call]);
+  const state = useLoad(() => call("/overview"), [call], {
+    resources: ["patients", "visits"],
+  });
   const [demo, setDemo] = useState({ error: "", pending: false });
   const data = state.value;
   const visits = data?.visits ?? [];

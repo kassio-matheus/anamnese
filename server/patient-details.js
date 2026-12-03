@@ -51,22 +51,23 @@ export async function savePatient(orgId, input, id) {
       throw httpError(422, "Campo personalizado inválido.");
   }
   const record = await writePatient(orgId, input, id);
-  await transaction(async (q) => {
-    await q(
+  const profile = await transaction(async (q) => {
+    const { rows: [saved] } = await q(
       `INSERT INTO geminios.patient_details(org_id,patient_id,details,custom_values) VALUES($1,$2,$3,$4)
     ON CONFLICT(org_id,patient_id) DO UPDATE SET details=geminios.patient_details.details || EXCLUDED.details,
-    custom_values=geminios.patient_details.custom_values || EXCLUDED.custom_values`,
+    custom_values=geminios.patient_details.custom_values || EXCLUDED.custom_values
+    RETURNING details,custom_values AS custom`,
       [orgId, record.id, input.details ?? {}, input.custom ?? {}],
     );
-    if (id)
+    if (id && input.name !== undefined)
       await q(
         "UPDATE geminios.visits SET patient_name=$3 WHERE org_id=$1 AND patient_id=$2 AND patient_name IS DISTINCT FROM $3",
         [orgId, id, record.name],
       );
+    return saved;
   });
   return {
     ...record,
-    details: input.details ?? {},
-    custom: input.custom ?? {},
+    ...profile,
   };
 }

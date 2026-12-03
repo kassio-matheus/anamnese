@@ -131,7 +131,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.8.6" });
+  res.json({ status: "ok", version: "0.8.7" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -150,11 +150,22 @@ const workspaceInput = z.object({
     .optional(),
   preferredOrg: uuid.optional(),
   preferredDemo: uuid.optional(),
-  publicDemo: z.boolean().optional(),
+  privateWorkspace: z.boolean().optional(),
 });
 app.post("/api/workspace", throttle(60000, 45), async (req, res) =>
   res.json(await openWorkspace(req, res, workspaceInput.parse(req.body ?? {}))),
 );
+
+app.get("/api/orgs/:orgId/sync", account, organization, async (req, res) => {
+  const { rows: [versions] } = await query(
+    "SELECT patients,visits,settings FROM geminios.workspace_versions WHERE org_id=$1",
+    [req.org.id],
+  );
+  res.json({
+    ...(versions ?? { patients: "0", visits: "0", settings: "0" }),
+    name: req.org.name,
+  });
+});
 
 const org = express.Router({ mergeParams: true });
 app.use("/api/orgs/:orgId", account, organization, async (req, res, next) => {

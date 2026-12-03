@@ -6,7 +6,8 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useWorkspaceRevision } from "./workspace-sync";
 import {
   ArrowRight,
   Check,
@@ -51,27 +52,42 @@ export async function request(path, { method = "GET", data, signal } = {}) {
   return result;
 }
 
-export function useLoad(loader, deps) {
+export function useLoad(loader, deps, { resources, paused } = {}) {
   const [state, setState] = useState({ loading: true, value: null, error: "" });
   const [version, refresh] = useState(0);
+  const requestId = useRef(0);
+  const revision = useWorkspaceRevision(resources);
   useEffect(() => {
-    let active = true;
+    if (paused) {
+      setState((old) => (old.loading ? { ...old, loading: false } : old));
+      return;
+    }
+    const id = ++requestId.current;
     setState((old) => ({ ...old, loading: true, error: "" }));
     loader()
-      .then((value) => active && setState({ loading: false, value, error: "" }))
-      .catch(
-        (error) =>
-          active &&
-          setState({ loading: false, value: null, error: error.message }),
-      );
+      .then((value) => {
+        if (requestId.current === id)
+          setState({ loading: false, value, error: "" });
+      })
+      .catch((error) => {
+        if (requestId.current === id)
+          setState((old) => ({
+            loading: false,
+            value: [401, 403, 404].includes(error.status) ? null : old.value,
+            error: error.message,
+          }));
+      });
     return () => {
-      active = false;
+      if (requestId.current === id) requestId.current += 1;
     };
-  }, [...deps, version]); // Routes pass their identity as dependencies.
+  }, [...deps, version, revision, paused]); // Routes pass their identity as dependencies.
   return {
     ...state,
     refresh: () => refresh((v) => v + 1),
-    replace: (value) => setState({ value, loading: false, error: "" }),
+    replace: (value) => {
+      requestId.current += 1;
+      setState({ value, loading: false, error: "" });
+    },
   };
 }
 
