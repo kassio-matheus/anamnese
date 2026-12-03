@@ -35,7 +35,7 @@ import {
 import { models, modes, noteSchema, roles, sections } from "./clinical.js";
 import { ask } from "./chat.js";
 
-const app = express();
+export const app = express();
 const prod = process.env.NODE_ENV === "production";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const uuid = z.uuid();
@@ -526,20 +526,22 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: "A operação não pôde ser concluída." });
 });
 
-await initialize();
-const stop = startWorker();
-const cleanup = setInterval(
-  () =>
-    query("DELETE FROM geminios.sessions WHERE expires_at <= now()").catch(
-      () => {},
-    ),
-  60 * 60_000,
-);
-cleanup.unref();
-const server = app.listen(Number(process.env.PORT || 3000), "0.0.0.0", () =>
-  console.info("Gêminios pronto."),
-);
-for (const event of ["SIGINT", "SIGTERM"])
-  process.once(event, () => {
-    server.close(() => stop().finally(() => process.exit()));
-  });
+if (import.meta.main) {
+  await initialize();
+  const stop = startWorker();
+  const cleanup = setInterval(
+    () =>
+      query("DELETE FROM geminios.sessions WHERE expires_at <= now()").catch(
+        () => {},
+      ),
+    60 * 60_000,
+  );
+  cleanup.unref();
+  const server = app.listen(Number(process.env.PORT || 3000), "0.0.0.0", () =>
+    console.info("Gêminios pronto."),
+  );
+  for (const event of ["SIGINT", "SIGTERM"])
+    process.once(event, () => {
+      server.close(() => stop().finally(() => process.exit()));
+    });
+}
