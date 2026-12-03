@@ -158,9 +158,19 @@ function App() {
         />
       )}
       <aside className={"sidebar " + (mobileMenu ? "open" : "")}>
-        <div className="brand">
+        <a
+          className="brand"
+          href="/"
+          aria-label="Ir para Visão geral"
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+              return;
+            e.preventDefault();
+            go("/");
+          }}
+        >
           <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
-        </div>
+        </a>
         <div className="workspace">
           <div className="workspace-tile">
             <span className="workspace-icon">
