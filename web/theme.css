@@ -29,3 +29,13 @@
   --card: #fff;
   --primary: #075341;
 }
+
+html,
+body {
+  font-family: var(--app-font);
+}
+
+:where(button, input, textarea, select, optgroup, option, code, kbd, pre, samp),
+input::file-selector-button {
+  font-family: inherit;
+}

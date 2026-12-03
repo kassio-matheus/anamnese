@@ -1,5 +1,4 @@
 :root {
-  font-family: var(--app-font);
   color: #242828;
   background: #fff;
   font-synthesis: none;
@@ -18,16 +17,6 @@
 body {
   margin: 0;
   font-size: 13px;
-}
-button,
-input,
-textarea,
-select,
-code,
-kbd,
-pre,
-samp {
-  font-family: inherit;
 }
 button {
   cursor: pointer;
@@ -343,11 +332,13 @@ strong {
   gap: 12px;
   margin-bottom: 22px;
 }
-.page-heading h1 {
-  letter-spacing: -0.9px;
-  font-size: 29px;
-  line-height: 1.17;
-  font-weight: 720;
+.page-heading h1,
+.visit-heading h1 {
+  font-size: clamp(1.85rem, 4vw, 2.7rem);
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
 }
 .page-heading p:not(.eyebrow) {
   color: var(--muted);
@@ -377,9 +368,6 @@ strong {
 }
 td .pdf-actions {
   justify-content: flex-start;
-}
-.person-title h1 {
-  font-size: 27px;
 }
 .breadcrumb {
   display: flex;
@@ -1704,9 +1692,6 @@ fieldset:disabled {
   .page-heading {
     align-items: flex-start;
   }
-  .page-heading h1 {
-    font-size: 23px;
-  }
   .page-heading p:not(.eyebrow) {
     font-size: 12px;
   }
@@ -1798,10 +1783,6 @@ fieldset:disabled {
 .page {
   max-width: 1420px;
   padding-top: 38px;
-}
-.page-heading h1 {
-  font-size: clamp(1.7rem, 3vw, 2.35rem);
-  letter-spacing: -0.045em;
 }
 .panel,
 .stat,
@@ -2172,7 +2153,6 @@ th svg {
 .review-side {
   min-width: 0;
 }
-.page-heading h1,
 .breadcrumb,
 .inline-title {
   overflow-wrap: anywhere;
