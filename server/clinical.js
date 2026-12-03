@@ -32,7 +32,8 @@ export const capturedSchema = z.object({
   phone: z.string().max(50),
 });
 export const emptyCaptured = { name: "", birthDate: "", email: "", phone: "" };
-export const models = ["gpt-4.1-mini", "gpt-4o-mini", "gpt-5.4-mini"];
+export const defaultModel = "gpt-6.2-sol";
+export const models = [defaultModel, "gpt-5.4-mini", "gpt-4.1-mini", "gpt-4o-mini"];
 export const modes = ["diarized", "economy", "manual", "demo"];
 export const demoSegments = [
   {
@@ -105,17 +106,16 @@ export const demoNote = {
   },
 };
 export function manualSegments(text) {
-  return text
-    .split(/\n+/)
-    .flatMap((line) => line.match(/.{1,1400}/gu) ?? [])
-    .map((text, id) => ({
-      id,
-      speaker: "Voz 1",
-      start: null,
-      end: null,
-      text: text.trim(),
-    }))
-    .filter((part) => part.text);
+  const segments = [];
+  for (const line of text.split(/\n+/)) {
+    const label = line.match(/^\s*(profissional|paciente|acompanhante)\s*:\s*/i);
+    const speaker = label ? label[1].toLowerCase() : "Voz 1";
+    for (const part of line.slice(label?.[0].length ?? 0).match(/.{1,1400}/gu) ?? []) {
+      if (part.trim())
+        segments.push({ id: segments.length, speaker, start: null, end: null, text: part.trim() });
+    }
+  }
+  return segments;
 }
 export const speakerOverridesInput = z.record(
   z.string().regex(/^(0|[1-9]\d*)$/),
@@ -128,11 +128,14 @@ export const speakerOverridesInput = z.record(
 export const voiceReferenceRoles = {
   profissional: "Profissional",
   paciente: "Paciente",
+  acompanhante: "Acompanhante",
 };
 
 export function clinicalSegments(segments, excluded = []) {
   const omitted = new Set(excluded);
-  return segments.filter((part) => !omitted.has(part.id));
+  return segments
+    .filter((part) => !omitted.has(part.id))
+    .map((part) => part.clinicalText ? { ...part, text: part.clinicalText } : part);
 }
 
 export function transcriptSources(segments, speakers, overrides = {}) {

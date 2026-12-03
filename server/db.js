@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { defaultModel } from "./clinical.js";
 
 export const db = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -33,6 +34,17 @@ export const initialize = () =>
       id uuid PRIMARY KEY, name text NOT NULL, kind text NOT NULL,
       ai_key text, ai_model text NOT NULL DEFAULT 'gpt-4.1-mini', created_at timestamptz NOT NULL DEFAULT now()
     );
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns WHERE table_schema='geminios' AND table_name='organizations'
+        AND column_name='ai_model' AND column_default NOT LIKE '%${defaultModel}%'
+      ) THEN
+        UPDATE geminios.organizations SET ai_model='${defaultModel}'
+          WHERE ai_model IN ('gpt-4.1-mini','gpt-4o-mini','gpt-5.4-mini');
+        ALTER TABLE geminios.organizations ALTER COLUMN ai_model SET DEFAULT '${defaultModel}';
+      END IF;
+    END $$;
     CREATE TABLE IF NOT EXISTS geminios.memberships (
       org_id uuid REFERENCES geminios.organizations NOT NULL,
       user_id uuid REFERENCES geminios.accounts NOT NULL,
@@ -104,6 +116,17 @@ export const initialize = () =>
       mime text NOT NULL, data bytea NOT NULL,
       PRIMARY KEY(visit_id,role)
     );
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname='visit_voice_samples_supported_roles'
+        AND conrelid='geminios.visit_voice_samples'::regclass
+      ) THEN
+        ALTER TABLE geminios.visit_voice_samples DROP CONSTRAINT IF EXISTS visit_voice_samples_role_check;
+        ALTER TABLE geminios.visit_voice_samples ADD CONSTRAINT visit_voice_samples_supported_roles
+          CHECK (role IN ('profissional','paciente','acompanhante'));
+      END IF;
+    END $$;
     CREATE TABLE IF NOT EXISTS geminios.sources (
       visit_id uuid REFERENCES geminios.visits ON DELETE CASCADE, source_id text NOT NULL, kind text NOT NULL,
       body text NOT NULL, starts_at numeric, embedding real[], PRIMARY KEY (visit_id, source_id)

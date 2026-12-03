@@ -47,6 +47,7 @@ import {
   listVisits,
   overview,
   retryVisit,
+  redrawVisit,
   saveReview,
   startWorker,
   visit,
@@ -130,7 +131,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.7.4" });
+  res.json({ status: "ok", version: "0.8.0" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -322,10 +323,10 @@ function validateAudio(file) {
 const upload = multer({
   limits: {
     fileSize: 24 * 1024 * 1024,
-    files: 3,
+    files: 4,
     fields: 6,
     fieldSize: 140000,
-    parts: 10,
+    parts: 11,
   },
 });
 const visitInput = z.object({
@@ -359,6 +360,7 @@ org.get("/visits", async (req, res) => {
 const voiceFields = {
   clinicianVoice: "profissional",
   patientVoice: "paciente",
+  companionVoice: "acompanhante",
 };
 const uploadVisit = upload.fields(
   ["audio", ...Object.keys(voiceFields)].map((name) => ({ name, maxCount: 1 })),
@@ -455,6 +457,10 @@ org.post("/visits/:visitId/retry", writeThrottle, async (req, res) =>
     ),
   ),
 );
+org.post("/visits/:visitId/redraw", writeThrottle, async (req, res) => {
+  const { revision } = z.object({ revision: z.number().int().nonnegative() }).parse(req.body);
+  res.json(await redrawVisit(req.org, visitId(req), revision));
+});
 const speakerInput = z.object({
   speakers: z.record(z.string().max(100), z.enum(roles)),
   speakerOverrides: speakerOverridesInput,

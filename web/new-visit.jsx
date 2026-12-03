@@ -38,6 +38,7 @@ const methods = [
 const samplesFields = [
   ["clinicianVoice", "Voz do profissional"],
   ["patientVoice", "Voz do paciente"],
+  ["companionVoice", "Voz do acompanhante"],
 ];
 const phases = {
   starting: "Abrindo microfone…",

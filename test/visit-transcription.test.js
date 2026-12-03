@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { draft, transcribe } from "../server/ai.js";
-import { demoNote, demoSegments, sourcesFor } from "../server/clinical.js";
+import {
+  clinicalSegments,
+  defaultModel,
+  demoNote,
+  demoSegments,
+  manualSegments,
+  sourcesFor,
+} from "../server/clinical.js";
+import {
+  literalExcerpt,
+  reconcileTranscript,
+} from "../server/transcript-refinement.js";
 
 const org = { ai_model: "gpt-4.1-mini" };
 function setFixtureKey(t) {
@@ -22,15 +33,24 @@ const response = (value) =>
 
 test("voice samples are paired with acoustic labels and preserve timestamps", async (t) => {
   setFixtureKey(t);
+  const models = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.match(url, /audio\/transcriptions$/);
+    models.push(options.body.get("model"));
+    if (options.body.get("model") === "gpt-transcribe") {
+      assert.deepEqual(options.body.getAll("languages[]"), ["pt"]);
+      assert.match(options.body.get("prompt"), /negativas/);
+      return Response.json({ text: "Há quanto tempo?" });
+    }
     assert.deepEqual(options.body.getAll("known_speaker_names[]"), [
       "profissional",
       "paciente",
+      "acompanhante",
     ]);
     assert.deepEqual(options.body.getAll("known_speaker_references[]"), [
       "data:audio/wav;base64,YWJj",
       "data:audio/wav;base64,ZGVm",
+      "data:audio/wav;base64,Z2hp",
     ]);
     assert.equal(options.body.get("response_format"), "diarized_json");
     return Response.json({
@@ -47,6 +67,7 @@ test("voice samples are paired with acoustic labels and preserve timestamps", as
   const references = [
     { role: "profissional", mime: "audio/wav", data: Buffer.from("abc") },
     { role: "paciente", mime: "audio/wav", data: Buffer.from("def") },
+    { role: "acompanhante", mime: "audio/wav", data: Buffer.from("ghi") },
   ];
   assert.deepEqual(
     await transcribe(
@@ -65,6 +86,10 @@ test("voice samples are paired with acoustic labels and preserve timestamps", as
       },
     ],
   );
+  assert.deepEqual(models.sort(), [
+    "gpt-4o-transcribe-diarize",
+    "gpt-transcribe",
+  ]);
 });
 
 test("clinical review keeps mixed clinical speech, omits small talk and corrects a mislabeled turn", async (t) => {
@@ -90,6 +115,8 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
   t.mock.method(globalThis, "fetch", async (_url, { body }) => {
     const call = JSON.parse(body);
     const input = JSON.parse(call.input);
+    assert.equal(call.model, "gpt-6.2-sol");
+    assert.deepEqual(call.reasoning, { effort: "medium" });
     if (call.text.format.name === "recorte_clinico") {
       assert.deepEqual(input.papeisDeAmostras, {
         profissional: "Profissional",
@@ -102,6 +129,7 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
           { id: 2, role: "Profissional" },
         ],
         excludedSegments: [2, 99, 2],
+        excerpts: [{ id: 0, spans: ["Quando a tosse começou?"] }],
       });
     }
     assert.deepEqual(
@@ -111,6 +139,10 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
         [1, "Paciente"],
       ],
     );
+    assert.deepEqual(
+      input.transcript.map(({ text }) => text),
+      ["Quando a tosse começou?", "Há quatro dias. Não tive febre."],
+    );
     assert.match(call.instructions, /conversas paralelas/);
     return response({
       note,
@@ -119,13 +151,13 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
       captured: { name: "", birthDate: "", email: "", phone: "" },
     });
   });
-  const result = await draft(org, transcript);
+  const result = await draft({ ai_model: defaultModel }, transcript);
   assert.deepEqual(result.excludedSegments, [2]);
   assert.deepEqual(result.speakerOverrides, { 1: { role: "Paciente" } });
   assert.deepEqual(result.note.history, { text: "", evidence: [] });
   const sources = sourcesFor(
     result.note,
-    transcript,
+    result.transcript,
     result.speakers,
     result.speakerOverrides,
     result.excludedSegments,
@@ -135,5 +167,58 @@ test("clinical review keeps mixed clinical speech, omits small talk and corrects
     sources.find(({ id }) => id === "segment-1").body,
     /^Paciente — Há quatro dias. Não tive febre/,
   );
-  assert.equal(transcript[2].text, "Que jogo bom ontem!");
+  assert.equal(result.transcript[0].text, "Bom dia. Quando a tosse começou?");
+  assert.equal(result.transcript[0].start, transcript[0].start);
+  assert.equal(result.transcript[2].text, "Que jogo bom ontem!");
+  assert(!sources.some(({ body }) => /bom dia/i.test(body)));
+});
+
+test("alignment improves wording without moving timestamps or changing negations", () => {
+  const segments = [
+    {
+      id: 0,
+      speaker: "A",
+      start: 1,
+      end: 5,
+      text: "Eu usei metroformina diariamente depois do almoço.",
+    },
+    {
+      id: 1,
+      speaker: "B",
+      start: 6,
+      end: 10,
+      text: "Ela disse que não teve febre durante a noite.",
+    },
+  ];
+  const result = reconcileTranscript(
+    segments,
+    "Eu usei metformina diariamente depois do almoço. Ela disse que teve febre durante a noite.",
+  );
+  assert.deepEqual(result[0], {
+    ...segments[0],
+    text: "Eu usei metformina diariamente depois do almoço.",
+  });
+  assert.deepEqual(result[1], segments[1]);
+  assert.equal(
+    literalExcerpt("Bom dia. Nega dor no peito.", ["dor no peito e febre"]),
+    null,
+  );
+  assert.equal(literalExcerpt("Nega dor no peito.", ["ega dor"]), null);
+});
+
+test("typed roles remain distinct and clinical excerpts preserve original text", () => {
+  const parts = manualSegments(
+    "Profissional: Teve febre?\nPaciente: Não tive febre. Bom dia.\nAcompanhante: Ela tossiu ontem.",
+  );
+  assert.deepEqual(
+    parts.map(({ speaker }) => speaker),
+    ["profissional", "paciente", "acompanhante"],
+  );
+  assert.deepEqual(
+    parts.map(({ start }) => start),
+    [null, null, null],
+  );
+  parts[1].clinicalText = "Não tive febre.";
+  assert.equal(clinicalSegments(parts)[1].text, "Não tive febre.");
+  assert.equal(parts[1].text, "Não tive febre. Bom dia.");
 });

@@ -453,6 +453,17 @@ export async function retryVisit(org, id, withoutVoiceSamples = false) {
   return visit(org.id, id);
 }
 
+export async function redrawVisit(org, id, revision) {
+  if (!hasAI(org)) throw httpError(409, "Conecte a OpenAI para refazer o rascunho.");
+  const { rowCount } = await query(
+    `UPDATE geminios.visits SET status='queued',error=NULL,lease=NULL,attempts=0,revision=revision+1
+     WHERE id=$1 AND org_id=$2 AND status='draft' AND revision=$3 AND transcript IS NOT NULL`,
+    [id, org.id, revision],
+  );
+  if (!rowCount) throw httpError(409, "O rascunho mudou. Reabra a consulta para continuar.");
+  return visit(org.id, id);
+}
+
 async function work() {
   const lease = randomUUID();
   const {
@@ -462,7 +473,7 @@ async function work() {
     lease_until=now()+interval '9 minutes', attempts=attempts+1 WHERE id=(
       SELECT id FROM geminios.visits WHERE (status='queued' OR (status='processing' AND lease_until<now()))
       ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
-    ) RETURNING id,org_id,mode,transcript,attempts,patient_id`,
+    ) RETURNING id,org_id,mode,transcript,attempts,patient_id,note IS NOT NULL AS "previousDraft"`,
     [lease],
   );
   if (!job) return;
@@ -515,9 +526,10 @@ async function work() {
       intake,
       speakerOverrides,
       excludedSegments,
+      transcript: reviewedTranscript,
     } = await draft(org, transcript, person.fields);
     await query(
-      `UPDATE geminios.visits SET status='draft',note=$3,captured=$4,speakers=$5,intake=$6,speaker_overrides=$7,excluded_segments=$8,lease=NULL,lease_until=NULL
+      `UPDATE geminios.visits SET status='draft',error=NULL,note=$3,captured=$4,speakers=$5,intake=$6,speaker_overrides=$7,excluded_segments=$8,transcript=$9,lease=NULL,lease_until=NULL
       WHERE id=$1 AND lease=$2`,
       [
         job.id,
@@ -528,17 +540,19 @@ async function work() {
         JSON.stringify(intake),
         speakerOverrides,
         JSON.stringify(excludedSegments),
+        JSON.stringify(reviewedTranscript),
       ],
     );
   } catch (error) {
     await query(
-      `UPDATE geminios.visits SET status='failed',error=$3,lease=NULL,lease_until=NULL WHERE id=$1 AND lease=$2`,
+      `UPDATE geminios.visits SET status=$4,error=$3,lease=NULL,lease_until=NULL WHERE id=$1 AND lease=$2`,
       [
         job.id,
         lease,
         error.status
           ? error.message
           : "Não foi possível preparar o rascunho. Tente novamente.",
+        job.previousDraft ? "draft" : "failed",
       ],
     );
   }

@@ -21,6 +21,7 @@ import {
   Empty,
   ErrorBox,
   Loading,
+  Modal,
   time,
   useLoad,
   VisitPdfActions,
@@ -35,6 +36,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
   const [speakerOverrides, setSpeakerOverrides] = useState({});
   const [excludedSegments, setExcludedSegments] = useState([]);
   const [showFullTranscript, setShowFullTranscript] = useState(false);
+  const [redraw, setRedraw] = useState(false);
   const [intake, setIntake] = useState([]);
   const [skipCustom, setSkipCustom] = useState([]);
   const [section, setSection] = useState(config.sections[0][0]);
@@ -93,14 +95,16 @@ export function Consultation({ id, call, base, go, config, startAt }) {
         data:
           action === "retry"
             ? { withoutVoiceSamples }
-            : {
-                speakers,
-                speakerOverrides,
-                revision: record.revision,
-                ...(action === "speakers"
-                  ? {}
-                  : { note, intake, skipCustom, excludedSegments }),
-              },
+            : action === "redraw"
+              ? { revision: record.revision }
+              : {
+                  speakers,
+                  speakerOverrides,
+                  revision: record.revision,
+                  ...(action === "speakers"
+                    ? {}
+                    : { note, intake, skipCustom, excludedSegments }),
+                },
       });
       state.replace(result);
       setStatus({ error: "", pending: false, action });
@@ -136,7 +140,22 @@ export function Consultation({ id, call, base, go, config, startAt }) {
       JSON.stringify(speakerOverrides);
   const excluded = new Set(excludedSegments);
   const scopeChanged =
-    excludedSegments.length !== (record.excludedSegments?.length ?? 0);
+    excluded.size !== (record.excludedSegments?.length ?? 0) ||
+    (record.excludedSegments ?? []).some((id) => !excluded.has(id));
+
+  function excludeTurn(id) {
+    setExcludedSegments((previous) => [...previous, id]);
+    const detach = (entry) => ({
+      ...entry,
+      evidence: entry.evidence.filter((source) => source !== id),
+    });
+    setNote((previous) =>
+      Object.fromEntries(
+        Object.entries(previous).map(([key, entry]) => [key, detach(entry)]),
+      ),
+    );
+    setIntake((previous) => previous.map(detach));
+  }
   function changeSpeaker(part, value) {
     const next = { ...speakerOverrides };
     if (!value) delete next[part.id];
@@ -217,6 +236,15 @@ export function Consultation({ id, call, base, go, config, startAt }) {
           ) : (
             canEdit && (
               <div className="row-actions">
+                {record.transcript?.length > 0 && (
+                  <Button
+                    icon={RotateCcw}
+                    disabled={status.pending}
+                    onClick={() => setRedraw(true)}
+                  >
+                    Refazer com IA
+                  </Button>
+                )}
                 <Button
                   icon={Save}
                   disabled={status.pending}
@@ -237,7 +265,38 @@ export function Consultation({ id, call, base, go, config, startAt }) {
           )}
         </div>
       </div>
-      <ErrorBox error={status.error || state.error} />
+      <ErrorBox
+        error={
+          status.error ||
+          state.error ||
+          (canEdit && record.error
+            ? "Rascunho anterior disponível. " + record.error
+            : "")
+        }
+      />
+      {redraw && (
+        <Modal
+          title="Refazer rascunho com IA?"
+          subtitle="Um novo recorte e uma nova anamnese serão preparados a partir da transcrição completa. Uma conclusão bem-sucedida substitui o rascunho e os ajustes atuais."
+          close={() => setRedraw(false)}
+        >
+          <div className="modal-actions">
+            <Button type="button" onClick={() => setRedraw(false)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                setRedraw(false);
+                save("redraw");
+              }}
+            >
+              Refazer rascunho
+            </Button>
+          </div>
+        </Modal>
+      )}
       {status.action === "review" && !status.pending && (
         <div className="notice success">Rascunho salvo.</div>
       )}
@@ -279,11 +338,13 @@ export function Consultation({ id, call, base, go, config, startAt }) {
       )}
       {!note && audioReview && (
         <section className="panel consult-audio-pending">
-          <div className="panel-heading"><h2>Áudio da consulta</h2></div>
+          <div className="panel-heading">
+            <h2>Áudio da consulta</h2>
+          </div>
           {audioReview}
         </section>
       )}
-      {note && (
+      {note && record.status !== "queued" && record.status !== "processing" && (
         <div className="review-grid">
           <div className="panel report">
             <div className="panel-heading">
@@ -504,7 +565,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                 <AudioLines size={20} />
               </div>
               {audioReview}
-              {(record.excludedSegments?.length > 0 || showFullTranscript) && (
+              {!!record.transcript?.length && (
                 <div className="transcript-scope">
                   <div
                     className="tabs"
@@ -659,7 +720,23 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                       {omitted && (
                         <small className="muted">Fora do recorte clínico</small>
                       )}
-                      <p>{part.text}</p>
+                      {!omitted && part.clinicalText && !showFullTranscript && (
+                        <small className="muted">Trecho clínico da fala</small>
+                      )}
+                      <p>
+                        {showFullTranscript
+                          ? part.text
+                          : (part.clinicalText ?? part.text)}
+                      </p>
+                      {canEdit && !omitted && (
+                        <button
+                          type="button"
+                          className="link evidence-action"
+                          onClick={() => excludeTurn(part.id)}
+                        >
+                          Tirar do recorte
+                        </button>
+                      )}
                       {canEdit && omitted && (
                         <button
                           type="button"
