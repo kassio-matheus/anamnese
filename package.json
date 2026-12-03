@@ -12,6 +12,7 @@
     "build": "vite build",
     "start": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test",
+    "test:integration": "bash scripts/test-integration.sh",
     "crm:setup": "node --env-file-if-exists=.env scripts/setup-crm.js"
   },
   "dependencies": {

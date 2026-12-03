@@ -86,7 +86,7 @@ import {
   prepareAssistantUploads,
 } from "./assistant-uploads.js";
 
-const app = express();
+export const app = express();
 const prod = process.env.NODE_ENV === "production";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const patientId = (req) => uuid.parse(req.params.patientId);
@@ -960,23 +960,25 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: "A operação não pôde ser concluída." });
 });
 
-await initialize();
-const stop = startWorker();
-const cleanup = setInterval(
-  () =>
-    Promise.all([
-      query("DELETE FROM geminios.sessions WHERE expires_at <= now()"),
-      query(
-        "DELETE FROM geminios.redeemed_workspace_links WHERE expires_at <= now()",
-      ),
-    ]).catch(() => {}),
-  60 * 60_000,
-);
-cleanup.unref();
-const server = app.listen(Number(process.env.PORT || 3000), "0.0.0.0", () =>
-  console.info("Geminesis pronto."),
-);
-for (const event of ["SIGINT", "SIGTERM"])
-  process.once(event, () => {
-    server.close(() => stop().finally(() => process.exit()));
-  });
+if (import.meta.main) {
+  await initialize();
+  const stop = startWorker();
+  const cleanup = setInterval(
+    () =>
+      Promise.all([
+        query("DELETE FROM geminios.sessions WHERE expires_at <= now()"),
+        query(
+          "DELETE FROM geminios.redeemed_workspace_links WHERE expires_at <= now()",
+        ),
+      ]).catch(() => {}),
+    60 * 60_000,
+  );
+  cleanup.unref();
+  const server = app.listen(Number(process.env.PORT || 3000), "0.0.0.0", () =>
+    console.info("Geminesis pronto."),
+  );
+  for (const event of ["SIGINT", "SIGTERM"])
+    process.once(event, () => {
+      server.close(() => stop().finally(() => process.exit()));
+    });
+}

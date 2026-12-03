@@ -37,6 +37,19 @@ npm start
 
 A aplicação responde na porta 3000. Para desenvolvimento do frontend, execute `npm run dev` e `npm run client` em terminais separados. Nesse caso, defina `APP_PUBLIC_URL=http://localhost:5173` para as operações da interface de desenvolvimento.
 
+## Testes
+
+Depois de instalar as dependências com `npm ci`, rode as duas suítes na pasta do projeto.
+
+```sh
+npm test
+npm run test:integration
+```
+
+O primeiro comando testa as regras clínicas, os links de acesso e os links de PDF no histórico. O segundo inicia a API Express em uma porta local e um PostgreSQL temporário em um diretório privado. O teste cria usuários, clínicas e pacientes fictícios, compara o documento retornado com os bytes armazenados e lê seu conteúdo com `pdftotext`. O Twenty é simulado localmente. A suíte dispensa o arquivo `.env` e a chave da OpenAI.
+
+No Fedora, instale as ferramentas de integração com `sudo dnf install postgresql-server poppler-utils`. Rode os testes como seu usuário normal. O PostgreSQL de teste usa um socket próprio e o script remove o diretório temporário ao terminar.
+
 ## Railway
 
 O repositório inclui `Dockerfile` e `railway.toml` para o serviço Geminesis. Use `railway up --service Geminios` no projeto vinculado para publicar uma revisão. Configure PostgreSQL persistente, Redis para o Twenty e a imagem oficial do Twenty. O ambiente do hackathon usa a versão `v2.50.1`. Se a primeira inicialização for interrompida depois de criar o esquema `core`, conclua `node dist/command/command run-instance-commands --force --include-slow` no serviço do Twenty antes de iniciar `node dist/main`. Use bancos PostgreSQL separados para o Twenty e o Geminesis. A aplicação usa uma conexão privada para o CRM e mantém a chave do Twenty no servidor. A instalação dos metadados precisa ser executada uma vez no workspace de integração.
