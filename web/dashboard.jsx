@@ -172,7 +172,7 @@ export function VisitTable({
   );
 }
 
-export function Dashboard({ call, go, openChat }) {
+export function Dashboard({ call, go, href, openChat }) {
   const state = useLoad(() => call("/overview"), [call], {
     resources: ["patients", "visits"],
   });
@@ -189,10 +189,31 @@ export function Dashboard({ call, go, openChat }) {
     }
   }
   const cards = [
-    ["Pacientes", "patients", Users, "mint"],
-    ["Consultas", "total", ClipboardList, "lilac"],
-    ["Em revisão", "drafts", FileText, "sand"],
-    ["Aprovadas", "approved", CheckCircle2, "blue"],
+    ["Pacientes", "patients", Users, "mint", "/pacientes", "Ir para Pacientes"],
+    [
+      "Consultas",
+      "total",
+      ClipboardList,
+      "lilac",
+      "/consultas",
+      "Ir para Consultas",
+    ],
+    [
+      "Em revisão",
+      "drafts",
+      FileText,
+      "sand",
+      "/consultas?status=draft",
+      "Ir para Consultas em revisão",
+    ],
+    [
+      "Aprovadas",
+      "approved",
+      CheckCircle2,
+      "blue",
+      "/consultas?status=approved",
+      "Ir para Consultas aprovadas",
+    ],
   ];
   return (
     <div className="page dashboard">
@@ -227,14 +248,33 @@ export function Dashboard({ call, go, openChat }) {
       </div>
       <ErrorBox error={state.error || demo.error} />
       <div className="stats">
-        {cards.map(([label, key, Icon, tone]) => (
-          <Card className="stat" key={key}>
-            <span className={"stat-icon " + tone}>
-              <Icon size={18} />
-            </span>
-            <p>{label}</p>
-            <strong>{data?.counts[key] ?? "—"}</strong>
-          </Card>
+        {cards.map(([label, key, Icon, tone, to, actionLabel]) => (
+          <a
+            className="stat-link"
+            key={key}
+            href={href ? href(to) : to}
+            aria-label={actionLabel}
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.button !== 0
+              )
+                return;
+              event.preventDefault();
+              go(to);
+            }}
+          >
+            <Card className="stat">
+              <span className={"stat-icon " + tone}>
+                <Icon size={18} />
+              </span>
+              <p>{label}</p>
+              <strong>{data?.counts[key] ?? "—"}</strong>
+            </Card>
+          </a>
         ))}
       </div>
       <Card className="panel activity-panel">
@@ -316,9 +356,13 @@ export function Dashboard({ call, go, openChat }) {
   );
 }
 
-export function Visits({ call, go, base }) {
+export function Visits({ call, go, base, initialStatus }) {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState(() =>
+    initialStatus && Object.hasOwn(statuses, initialStatus)
+      ? initialStatus
+      : "all",
+  );
   const [patient, setPatient] = useState(null);
   const state = usePage(call, "/visits", {
     q: search,

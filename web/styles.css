@@ -1829,6 +1829,20 @@ fieldset:disabled {
   padding: 20px;
   border: 1px solid #dce5df;
   background: #fff;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+}
+.stat-link {
+  display: block;
+  border-radius: 16px;
+  cursor: pointer;
+}
+.stat-link:hover .stat {
+  border-color: #b8cdc0;
+  box-shadow: 0 4px 12px #123c2214;
+  transform: translateY(-1px);
 }
 .stat strong {
   font-size: 2rem;

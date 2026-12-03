@@ -170,7 +170,14 @@ function App() {
       />
     );
   else if (path === "/consultas")
-    content = <Visits call={call} go={go} base={base} />;
+    content = (
+      <Visits
+        call={call}
+        go={go}
+        base={base}
+        initialStatus={params.get("status")}
+      />
+    );
   else if (path.startsWith("/consultas/") && !visitActive)
     content = (
       <Consultation
@@ -186,7 +193,15 @@ function App() {
     );
   else if (path === "/configuracoes")
     content = <Settings call={call} config={config} reloadMe={reloadMe} />;
-  else content = <Dashboard call={call} go={go} openChat={() => setChat({})} />;
+  else
+    content = (
+      <Dashboard
+        call={call}
+        go={go}
+        href={(target) => workspacePath(target, qs)}
+        openChat={() => setChat({})}
+      />
+    );
   const shell = (
     <div className="app-shell">
       {mobileMenu && (
