@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { patientPage, patientSearchFields, writePatient } from "../server/crm.js";
 import { patientPatch } from "../server/inputs.js";
 import { runTool } from "../server/assistant-tools.js";
 import { patientAge } from "../web/patient-age.js";
@@ -44,8 +45,7 @@ test("a patient chat cannot target another patient or prepare privileged edits a
   );
 });
 
-test("CRM pages use the provider cursor and creation-date ordering", async (t) => {
-  const { patientPage } = await import("../server/crm.js");
+test("CRM patient search preserves tenant filtering, cursor and creation-date ordering", async (t) => {
   const oldUrl = process.env.TWENTY_URL,
     oldKey = process.env.TWENTY_API_KEY;
   process.env.TWENTY_URL = "https://fixture.invalid";
@@ -59,21 +59,74 @@ test("CRM pages use the provider cursor and creation-date ordering", async (t) =
       else process.env[key] = old;
     }
   });
-  t.mock.method(globalThis, "fetch", async (url) => {
-    assert.equal(url.searchParams.get("starting_after"), "next-page");
-    assert.match(
-      url.searchParams.get("order_by"),
-      /^createdAt\[DescNullsLast\]/,
-    );
-    assert.match(url.searchParams.get("filter"), /tenantRef\[eq\]:test-space/);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, ...options });
+    if (options.method === "POST")
+      return Response.json({
+        data: { createClinicalPatient: { tenantRef: "test-space" } },
+      });
     return Response.json({
       data: { clinicalPatients: [] },
       pageInfo: { hasNextPage: false },
     });
   });
-  assert.deepEqual(
-    (await patientPage("test-space", { cursor: "next-page", recent: true }))
-      .items,
-    [],
+  const page = await patientPage("test-space", {
+    q: "Joao Avila",
+    cursor: "next-page",
+    recent: true,
+  });
+  assert.deepEqual(page.items, []);
+  const nameQuery = requests[0].url.searchParams;
+  assert.equal(nameQuery.get("starting_after"), "next-page");
+  assert.match(nameQuery.get("order_by"), /^createdAt\[DescNullsLast\]/);
+  assert.match(nameQuery.get("filter"), /tenantRef\[eq\]:test-space/);
+  assert.match(
+    nameQuery.get("filter"),
+    /nameSearch\[ilike\]:"%joao%".*nameSearch\[ilike\]:"%avila%"/,
   );
+
+  for (const [q, digits] of [
+    ["75997136619", "75997136619"],
+    ["(75) 99713-6619", "75997136619"],
+    ["6619", "6619"],
+  ]) {
+    await patientPage("test-space", { q });
+    const params = requests.at(-1).url.searchParams;
+    assert(params.get("filter").includes(`phoneSearch[ilike]:"%${digits}%"`));
+  }
+
+  await writePatient("test-space", {
+    name: "João D’Ávila",
+    phone: "(75) 99713-6619",
+  });
+  const body = JSON.parse(requests.at(-1).body);
+  assert.equal(body.contactPhone, "(75) 99713-6619");
+  assert.equal(body.nameSearch, "joao d avila");
+  assert(body.phoneSearch.includes("75997136619"));
+});
+
+test("patient search normalizes names and Brazilian telephone variants", () => {
+  assert.deepEqual(
+    patientSearchFields({
+      name: "  João D’Ávila ",
+      phone: "+55 (82) 98765-4321",
+    }),
+    {
+      nameSearch: "joao d avila",
+      phoneSearch: "5582987654321 558287654321",
+    },
+  );
+  assert.equal(
+    patientSearchFields({ phone: "(82) 8765-4321" }).phoneSearch,
+    "8287654321 558287654321 5582987654321",
+  );
+  assert.equal(
+    patientSearchFields({ phone: "+1 (213) 555-0123" }).phoneSearch,
+    "12135550123",
+  );
+  assert.deepEqual(patientSearchFields({ phone: "" }), {
+    nameSearch: undefined,
+    phoneSearch: "",
+  });
 });

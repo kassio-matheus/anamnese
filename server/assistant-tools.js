@@ -75,7 +75,7 @@ const changeFields = z.object({
 });
 const definitions = {
   pacientes: [
-    "Pesquise por nome, e-mail ou telefone usando q. Sem q, últimos cadastros por data decrescente. total corresponde ao filtro. Para pacientes atendidos use atendidos.",
+    "Pesquise por nome, e-mail ou parte do telefone usando q. Acentos e formatação do telefone são opcionais. Sem q, últimos cadastros por data decrescente. total corresponde ao filtro. Para pacientes atendidos use atendidos.",
     z.object({ q: term, ...paging }),
   ],
   atendidos: [

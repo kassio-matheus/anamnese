@@ -63,6 +63,64 @@ function shape(row) {
     createdAt,
   };
 }
+
+function nameForSearch(value) {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+const phoneDigits = (value) => value.replace(/\D/g, "");
+
+function phoneForSearch(value) {
+  const digits = phoneDigits(value);
+  const brazilian = /^(?:00)?55(\d{10,11})$/.exec(digits);
+  if (!brazilian && /^(\+|00)/.test(value.trim())) return digits;
+
+  const national = brazilian?.[1] ?? digits;
+  const match = /^(?:([1-9]\d))?(9\d{8}|[2-9]\d{7})$/.exec(national);
+  if (!match) return digits;
+
+  const [, area, local] = match;
+  const prefix = area ? "55" + area : "";
+  const numbers = new Set([digits, prefix + local]);
+  if (/^9[6-9]\d{7}$/.test(local)) numbers.add(prefix + local.slice(1));
+  if (/^[6-9]\d{7}$/.test(local)) numbers.add(prefix + "9" + local);
+  return [...numbers].join(" ");
+}
+
+export function patientSearchFields({ name, phone }) {
+  return {
+    nameSearch: name === undefined ? undefined : nameForSearch(name),
+    phoneSearch: phone === undefined ? undefined : phoneForSearch(phone),
+  };
+}
+
+function searchFilter(q) {
+  const term = q.replace(/[^\p{L}\p{N}@.+ -]/gu, " ").trim();
+  const like = (field, value) =>
+    field + "[ilike]:" + JSON.stringify("%" + value + "%");
+  const conditions = term
+    ? ["name", "contactEmail", "contactPhone"].map((field) => like(field, term))
+    : [];
+  const name = nameForSearch(q);
+  if (name) {
+    const words = name.split(" ");
+    const clauses = words.map((word) => like("nameSearch", word));
+    conditions.push(
+      clauses.length === 1 ? clauses[0] : "and(" + clauses.join(",") + ")",
+    );
+  }
+  if (/^[\d+().\s/-]+$/.test(q)) {
+    const digits = phoneDigits(q).replace(/^0055(?=\d)/, "55");
+    if (digits) conditions.push(like("phoneSearch", digits));
+  }
+  return conditions.length ? "or(" + conditions.join(",") + ")" : null;
+}
+
 export async function patientPage(
   orgId,
   { id, ids, q, cursor, recent, limit = 20 } = {},
@@ -70,17 +128,8 @@ export async function patientPage(
   const filters = ["tenantRef[eq]:" + orgId];
   if (id) filters.push("id[eq]:" + id);
   if (ids?.length) filters.push("id[in]:[" + ids.join(",") + "]");
-  const term = q?.replace(/[^\p{L}\p{N}@.+ -]/gu, " ").trim();
-  if (term) {
-    const like = JSON.stringify("%" + term + "%");
-    filters.push(
-      "or(" +
-        ["name", "contactEmail", "contactPhone"]
-          .map((field) => field + "[ilike]:" + like)
-          .join(",") +
-        ")",
-    );
-  }
+  const search = q && searchFilter(q);
+  if (search) filters.push(search);
   const params = new URLSearchParams({
     filter: "and(" + filters.join(",") + ")",
     limit: String(limit),
@@ -132,6 +181,7 @@ export async function writePatient(orgId, values, id) {
       contactEmail: values.email,
       contactPhone: values.phone,
       profileNotes: values.notes,
+      ...patientSearchFields(values),
     },
   });
   const row = Object.values(data ?? {})[0];

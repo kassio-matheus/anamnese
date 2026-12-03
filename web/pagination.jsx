@@ -119,7 +119,7 @@ export function PatientPicker({
       <PopoverContent align="start" className="patient-popover">
         <Command shouldFilter={false}>
           <CommandInput
-            placeholder="Nome, e-mail ou telefone"
+            placeholder="Nome, e-mail ou parte do telefone"
             value={q}
             onValueChange={setQuery}
           />

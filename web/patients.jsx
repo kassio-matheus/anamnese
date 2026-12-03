@@ -193,7 +193,7 @@ export function Patients({ call, go }) {
           <SearchBox
             value={search}
             onChange={setSearch}
-            placeholder="Buscar por nome, e-mail ou telefone"
+            placeholder="Nome, e-mail ou parte do telefone"
           />
         </div>
         {state.loading && !state.value ? (

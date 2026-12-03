@@ -1,4 +1,4 @@
-import { twenty } from "../server/crm.js";
+import { patientSearchFields, twenty } from "../server/crm.js";
 
 const graph = async (query, variables) =>
   (await twenty("/metadata", { method: "POST", body: { query, variables } }))
@@ -36,49 +36,70 @@ const fields = [
     icon: "IconNotes",
   },
 ];
+const searchFields = [
+  {
+    name: "nameSearch",
+    label: "Busca por nome",
+    type: "TEXT",
+    icon: "IconSearch",
+  },
+  {
+    name: "phoneSearch",
+    label: "Busca por telefone",
+    type: "TEXT",
+    icon: "IconSearch",
+  },
+];
 
 const objectList = `query { objects(paging: {first: 100}) {
   edges { node { id nameSingular fields(paging: {first: 100}) { edges { node { id name } } } } }
 } }`;
-try {
-  const {
-    objects: { edges },
-  } = await graph(objectList);
-  const record = edges
-    .map(({ node }) => node)
-    .find((node) => node.nameSingular === objects.nameSingular);
-  const existing = new Set(
-    record?.fields.edges.map(({ node }) => node.name) ?? [],
-  );
-  const id =
-    record?.id ??
-    (
-      await graph(
-        `mutation Install($input: CreateOneObjectInput!) {
-    createOneObject(input: $input) { id }
-  }`,
-        { input: { object: objects } },
-      )
-    ).createOneObject.id;
-  for (const field of fields) {
-    if (existing.has(field.name)) continue;
-    await graph(
-      `mutation Install($input: CreateOneFieldMetadataInput!) {
-      createOneField(input: $input) { id }
-    }`,
-      {
-        input: {
-          field: {
-            ...field,
-            objectMetadataId: id,
-            isActive: true,
-            isNullable: true,
-            isLabelSyncedWithName: false,
-          },
-        },
-      },
-    );
-  }
+
+async function backfillPatientSearch() {
+  const path = "/rest/clinicalPatients?";
+  const fields = "id,tenantRef,name,contactPhone,nameSearch,phoneSearch,updatedAt";
+  let cursor;
+  let updated = 0;
+  let conflicts = 0;
+  do {
+    const params = new URLSearchParams({
+      fields,
+      limit: "60",
+      order_by: "id[AscNullsFirst]",
+    });
+    if (cursor) params.set("starting_after", cursor);
+    const { data, pageInfo } = await twenty(path + params);
+    for (let offset = 0; offset < data.clinicalPatients.length; offset += 4) {
+      await Promise.all(
+        data.clinicalPatients.slice(offset, offset + 4).map(async (record) => {
+          const search = patientSearchFields({
+            name: record.name ?? "",
+            phone: record.contactPhone ?? "",
+          });
+          const body = Object.fromEntries(
+            Object.entries(search).filter(
+              ([field, value]) => value !== record[field],
+            ),
+          );
+          if (!Object.keys(body).length) return;
+
+          // Skip records edited since this page was read.
+          const before = new Date(Date.parse(record.updatedAt) + 1).toISOString();
+          const filter = `and(id[eq]:${record.id},updatedAt[lt]:${JSON.stringify(before)})`;
+          const params = new URLSearchParams({ filter, fields: "id" });
+          const { data } = await twenty(path + params, { method: "PATCH", body });
+          if (data.updateClinicalPatients.length) updated += 1;
+          else conflicts += 1;
+        }),
+      );
+    }
+    cursor = pageInfo?.hasNextPage ? pageInfo.endCursor : null;
+  } while (cursor);
+  console.log("Busca de pacientes atualizada.", { updated, conflicts });
+  if (conflicts) process.exitCode = 1;
+}
+
+async function configureViews(id) {
   const installed = (await graph(objectList)).objects.edges
     .map(({ node }) => node)
     .find((node) => node.id === id);
@@ -164,6 +185,51 @@ try {
   console.log(
     "Objeto Pacientes, campos e visões clínicas confirmados no Twenty.",
   );
+}
+
+try {
+  const searchOnly = process.argv.includes("--patient-search-only");
+  const {
+    objects: { edges },
+  } = await graph(objectList);
+  const record = edges
+    .map(({ node }) => node)
+    .find((node) => node.nameSingular === objects.nameSingular);
+  if (searchOnly && !record) throw new Error("Objeto Pacientes não encontrado.");
+  const existing = new Set(
+    record?.fields.edges.map(({ node }) => node.name) ?? [],
+  );
+  const id =
+    record?.id ??
+    (
+      await graph(
+        `mutation Install($input: CreateOneObjectInput!) {
+    createOneObject(input: $input) { id }
+  }`,
+        { input: { object: objects } },
+      )
+    ).createOneObject.id;
+  for (const field of searchOnly ? searchFields : [...fields, ...searchFields]) {
+    if (existing.has(field.name)) continue;
+    await graph(
+      `mutation Install($input: CreateOneFieldMetadataInput!) {
+      createOneField(input: $input) { id }
+    }`,
+      {
+        input: {
+          field: {
+            ...field,
+            objectMetadataId: id,
+            isActive: true,
+            isNullable: true,
+            isLabelSyncedWithName: false,
+          },
+        },
+      },
+    );
+  }
+  if (!searchOnly) await configureViews(id);
+  await backfillPatientSearch();
 } catch (error) {
   console.error(error.message, error.details ?? "");
   process.exitCode = 1;

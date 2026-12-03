@@ -46,3 +46,5 @@ Pacientes ficam no objeto nativo **Pacientes**, com campos de identificação, n
 PostgreSQL armazena usuários, sessões, organizações, fila, áudio, transcrições, relatórios e fontes da busca. Chaves OpenAI por organização são protegidas com AES-256-GCM. A demonstração usa dados e áudio sintéticos. A versão experimental se destina a testes com material fictício.
 
 As listas de pacientes, consultas, espaços e membros usam pesquisa no servidor e páginas por cursor. As consultas usam índices PostgreSQL, incluindo `pg_trgm` para pesquisa de título e nome. O histórico do assistente prioriza fontes de consultas aprovadas e usa busca textual com reclassificação semântica dos candidatos quando há um paciente selecionado e a API está disponível.
+
+A busca de pacientes aceita nomes sem acentos, e-mail e partes do telefone. Em uma instalação existente, execute `npm run crm:setup -- --patient-search-only` com uma chave de configuração do CRM antes de publicar a atualização. O comando preenche os campos de busca nos cadastros existentes e pode ser executado novamente.
