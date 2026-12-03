@@ -20,7 +20,7 @@ O modo com vozes combina os rótulos e horários de `gpt-4o-transcribe-diarize` 
 
 A IA da demonstração funciona sem cota diária quando `DEMO_OPENAI_API_KEY` está configurada ou quando `DEMO_OPENAI_SOURCE_WORKSPACE` aponta para um espaço com chave. O espaço patrocinador fornece apenas a credencial do provedor. Os visitantes podem gravar e processar consultas, analisar anexos, revisar, aprovar, exportar e consultar os registros do próprio espaço de demonstração. Use dados fictícios.
 
-O administrador do espaço designado também pode publicar uma cópia pontual dos registros fictícios para o hackathon pelo endpoint `POST /api/orgs/:orgId/settings/publish-demo-data`. Novos espaços de demonstração recebem os cadastros, consultas, transcrições e áudios dessa cópia uma única vez. Alterações feitas por visitantes pertencem ao espaço deles. Sessões, credenciais e histórico de conversa do administrador ficam no espaço de origem.
+O administrador do espaço designado também pode publicar uma cópia pontual dos registros fictícios para o hackathon pelo endpoint `POST /api/orgs/:orgId/settings/publish-demo-data`. Ao abrir a plataforma, o visitante acessa uma cópia da edição publicada mais recente, com seus cadastros, consultas, transcrições e áudios. As edições anteriores permanecem disponíveis no seletor lateral da demonstração. Alterações feitas por visitantes pertencem ao espaço deles. Sessões, credenciais e histórico de conversa do administrador ficam no espaço de origem.
 
 ## Desenvolvimento local
 

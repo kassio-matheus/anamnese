@@ -30,7 +30,6 @@ export async function publishDemoData(orgId) {
        WHERE v.org_id=$2 AND v.patient_id=ANY($3::uuid[])`,
       [id, orgId, patientIds],
     );
-    await q("DELETE FROM geminios.demo_datasets WHERE id<>$1", [id]);
     return dataset;
   });
 }
@@ -88,7 +87,13 @@ export async function seedDemoData(orgId, userId) {
     if (existing) return existing.first_visit;
     const {
       rows: [dataset],
-    } = await q("SELECT * FROM geminios.demo_datasets FOR SHARE");
+    } = await q(
+      `SELECT * FROM geminios.demo_datasets WHERE id=COALESCE(
+         (SELECT dataset_id FROM geminios.demo_workspace_editions WHERE org_id=$1),
+         (SELECT id FROM geminios.demo_datasets ORDER BY published_at DESC,id DESC LIMIT 1)
+       ) FOR SHARE`,
+      [orgId],
+    );
     if (!dataset) return null;
 
     const fieldIds = new Map();

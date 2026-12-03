@@ -1,7 +1,14 @@
 import "@fontsource-variable/inter";
 import "./theme.css";
 import "./styles.css";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   Building2,
@@ -38,7 +45,8 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [chat, setChat] = useState(null);
   const [dataVersion, setDataVersion] = useState(0);
-  const reloadMe = useCallback(async () => {
+  const demoSelection = useRef();
+  const reloadMe = useCallback(async (preferredDemo) => {
     try {
       const access =
         new URLSearchParams(location.hash.slice(1)).get("acesso") || undefined;
@@ -48,13 +56,23 @@ function App() {
         : undefined;
       const result = await request("/workspace", {
         method: "POST",
-        data: { access, preferredOrg },
+        data: {
+          access,
+          preferredOrg,
+          preferredDemo: preferredDemo ?? demoSelection.current,
+        },
       });
       if (access)
         history.replaceState(null, "", location.pathname + location.search);
       if (!result.demo) localStorage.setItem("geminios.org", result.id);
+      demoSelection.current = result.demoSpaces?.some(
+        (space) => space.id === result.id && !space.current,
+      )
+        ? result.id
+        : undefined;
       setProblem("");
       setOrganization(result);
+      return true;
     } catch (err) {
       setProblem(err.message);
     }
@@ -158,12 +176,19 @@ function App() {
           onClick={() => setMobileMenu(false)}
         />
       )}
-      <aside id="workspace-navigation" className={"sidebar " + (mobileMenu ? "open" : "")}>
+      <aside
+        id="workspace-navigation"
+        className={"sidebar " + (mobileMenu ? "open" : "")}
+      >
         <div className="brand">
           <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
           {mobileMenu && (
-            <button type="button" className="icon-button mobile-toggle" aria-label="Fechar menu"
-              onClick={() => setMobileMenu(false)}>
+            <button
+              type="button"
+              className="icon-button mobile-toggle"
+              aria-label="Fechar menu"
+              onClick={() => setMobileMenu(false)}
+            >
               <X size={18} />
             </button>
           )}
@@ -180,6 +205,31 @@ function App() {
               </small>
             </span>
           </div>
+          {organization.demoSpaces?.length > 1 && (
+            <select
+              className="demo-space-picker"
+              aria-label="Escolher cópia da demonstração"
+              value={organization.id}
+              onChange={async (event) => {
+                if (await reloadMe(event.target.value)) {
+                  setChat(null);
+                  go("/");
+                }
+              }}
+            >
+              {organization.demoSpaces.map((space) => (
+                <option key={space.id} value={space.id}>
+                  {space.current
+                    ? "Dados atuais"
+                    : "Cópia anterior · " +
+                      new Date(space.createdAt).toLocaleString("pt-BR", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <nav className="nav">
           <p>ESPAÇO DE TRABALHO</p>
@@ -211,7 +261,9 @@ function App() {
           <div>
             <button
               className="icon-button mobile-toggle"
-              aria-label={mobileMenu ? "Fechar menu de navegação" : "Abrir menu"}
+              aria-label={
+                mobileMenu ? "Fechar menu de navegação" : "Abrir menu"
+              }
               aria-expanded={mobileMenu}
               aria-controls="workspace-navigation"
               onClick={() => setMobileMenu(!mobileMenu)}
@@ -238,7 +290,9 @@ function App() {
             selected={visitActive ? params.get("paciente") : null}
             questions={config.intakeQuestions}
           />
-          {!visitActive && <div key={base + route + dataVersion}>{content}</div>}
+          {!visitActive && (
+            <div key={base + route + dataVersion}>{content}</div>
+          )}
         </main>
       </div>
       {chat && organization && (

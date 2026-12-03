@@ -2886,3 +2886,5 @@ label.check-field {
   .transcript .timecode, .report-field .evidence button { min-height: 32px; }
   .transcript .evidence-action { min-height: 36px; text-align: left; }
 }
+
+.demo-space-picker { width: 100%; margin-top: 6px; font-size: 12px; }

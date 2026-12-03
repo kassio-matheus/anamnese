@@ -61,6 +61,13 @@ export const initialize = () =>
       id uuid PRIMARY KEY, patients jsonb NOT NULL, fields jsonb NOT NULL,
       profiles jsonb NOT NULL, visits jsonb NOT NULL, sources jsonb NOT NULL
     );
+    ALTER TABLE geminios.demo_datasets ADD COLUMN IF NOT EXISTS published_at timestamptz NOT NULL DEFAULT clock_timestamp();
+    CREATE TABLE IF NOT EXISTS geminios.demo_workspace_editions (
+      user_id uuid REFERENCES geminios.accounts ON DELETE CASCADE,
+      dataset_id uuid REFERENCES geminios.demo_datasets NOT NULL,
+      org_id uuid NOT NULL UNIQUE REFERENCES geminios.organizations ON DELETE CASCADE,
+      PRIMARY KEY(user_id,dataset_id)
+    );
     CREATE TABLE IF NOT EXISTS geminios.demo_dataset_audio (
       dataset_id uuid REFERENCES geminios.demo_datasets ON DELETE CASCADE,
       visit_id uuid, mime text NOT NULL, data bytea NOT NULL,

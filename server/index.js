@@ -131,7 +131,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.8.2" });
+  res.json({ status: "ok", version: "0.8.3" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -149,6 +149,7 @@ const workspaceInput = z.object({
     .regex(/^[A-Za-z0-9_.-]+$/)
     .optional(),
   preferredOrg: uuid.optional(),
+  preferredDemo: uuid.optional(),
 });
 app.post("/api/workspace", throttle(60000, 45), async (req, res) =>
   res.json(await openWorkspace(req, res, workspaceInput.parse(req.body ?? {}))),
