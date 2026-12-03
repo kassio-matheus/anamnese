@@ -57,7 +57,7 @@ async function sessionAccount(value) {
   const {
     rows: [user],
   } = await query(
-    `SELECT a.id,a.name, a.email LIKE '%@workspace.geminesis.invalid' AS demo
+    `SELECT a.id,a.name,s.expires_at AS "expiresAt", a.email LIKE '%@workspace.geminesis.invalid' AS demo
      FROM geminios.accounts a JOIN geminios.sessions s ON s.user_id=a.id
      WHERE s.token_hash=$1 AND s.expires_at>now()`,
     [hash(value)],
@@ -96,13 +96,15 @@ async function accountWorkspace(q, user, preferredOrg) {
 }
 
 const personalSessionDays = 90;
+const renewalWindow = 30 * 86400000;
 const accessLifetime = 30 * 60 * 1000;
-export function issueWorkspaceAccess(email) {
+export function issueWorkspaceAccess(email, orgId) {
   return seal(
     JSON.stringify({
       use: "geminesis-browser-access",
       id: randomUUID(),
       email: email.trim().toLowerCase(),
+      orgId,
       expires: Date.now() + accessLifetime,
     }),
   );
@@ -133,8 +135,9 @@ async function redeemWorkspaceAccess(res, access, preferredOrg) {
       [grant.email],
     );
     if (!user) throw invalid();
-    const workspace = await accountWorkspace(q, user, preferredOrg);
-    if (!workspace) throw invalid();
+    const workspace = await accountWorkspace(q, user, grant.orgId ?? preferredOrg);
+    if (!workspace || (grant.orgId && workspace.id !== grant.orgId))
+      throw invalid();
     const { rowCount } = await q(
       "INSERT INTO geminios.redeemed_workspace_links VALUES($1,$2) ON CONFLICT DO NOTHING",
       [grant.id, new Date(grant.expires)],
@@ -147,26 +150,45 @@ async function redeemWorkspaceAccess(res, access, preferredOrg) {
   return org;
 }
 
+export async function workspaceLink(user, orgId) {
+  if (user.demo)
+    throw httpError(403, "Abra sua clínica vinculada para gerar um link de acesso.");
+  const { rows: [account] } = await query(
+    "SELECT email FROM geminios.accounts WHERE id=$1",
+    [user.id],
+  );
+  if (!account) throw httpError(404, "Conta não encontrada.");
+  return issueWorkspaceAccess(account.email, orgId);
+}
+
 export async function openWorkspace(req, res, { access, preferredOrg }) {
   if (access) return redeemWorkspaceAccess(res, access, preferredOrg);
   const user = await browserAccount(req);
   if (user) {
     const org = await accountWorkspace(query, user, preferredOrg);
     if (org) {
-      const legacy = sessionValue(req, "geminios_session");
-      if (!user.demo && legacy) {
-        const current = await sessionAccount(sessionValue(req, cookieName));
+      if (!user.demo) {
+        const value = sessionValue(req, cookieName);
+        const legacy = sessionValue(req, "geminios_session");
+        const current = legacy ? await sessionAccount(value) : user;
         if (!current || current.id !== user.id) {
-          const value = token();
-          await addSession(query, value, user.id, personalSessionDays);
-          setBrowserCookie(res, value, personalSessionDays);
+          const tokenValue = token();
+          await addSession(query, tokenValue, user.id, personalSessionDays);
+          setBrowserCookie(res, tokenValue, personalSessionDays);
+        } else if (value && current.expiresAt.getTime() - Date.now() < renewalWindow) {
+          const { rowCount } = await query(
+            "UPDATE geminios.sessions SET expires_at=greatest(expires_at,now()+$2*interval '1 day') WHERE token_hash=$1 AND expires_at>now()",
+            [hash(value), personalSessionDays],
+          );
+          if (rowCount) setBrowserCookie(res, value, personalSessionDays);
         }
-        res.clearCookie("geminios_session", {
-          httpOnly: true,
-          secure: cookieOptions.secure,
-          sameSite: "strict",
-          path: "/",
-        });
+        if (legacy)
+          res.clearCookie("geminios_session", {
+            httpOnly: true,
+            secure: cookieOptions.secure,
+            sameSite: "strict",
+            path: "/",
+          });
       }
       return org;
     }

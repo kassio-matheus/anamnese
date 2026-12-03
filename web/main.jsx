@@ -16,7 +16,8 @@ import {
 import { Button, ErrorBox, Loading, request } from "./shared";
 import { Dashboard, Visits } from "./dashboard";
 import { Patient, Patients } from "./patients";
-import { Consultation, NewVisit } from "./consultation";
+import { Consultation } from "./consultation";
+import { NewVisit } from "./new-visit";
 import { Settings } from "./settings";
 import { Chat } from "./chat";
 
@@ -63,8 +64,10 @@ function App() {
     request("/config")
       .then(setConfig)
       .catch((err) => setProblem(err.message));
-    const pop = () =>
+    const pop = () => {
       setRoute(window.location.pathname + window.location.search);
+      setMobileMenu(false);
+    };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, [reloadMe]);
@@ -114,6 +117,7 @@ function App() {
       : path === "/configuracoes"
         ? "Configurações"
         : "Visão geral";
+  const visitActive = path === "/consultas/nova";
   let content;
   if (path === "/pacientes") content = <Patients call={call} go={go} />;
   else if (path.startsWith("/pacientes/"))
@@ -128,11 +132,7 @@ function App() {
     );
   else if (path === "/consultas")
     content = <Visits call={call} go={go} base={base} />;
-  else if (path === "/consultas/nova")
-    content = (
-      <NewVisit call={call} go={go} selected={params.get("paciente")} />
-    );
-  else if (path.startsWith("/consultas/"))
+  else if (path.startsWith("/consultas/") && !visitActive)
     content = (
       <Consultation
         id={path.split("/")[2]}
@@ -153,13 +153,20 @@ function App() {
       {mobileMenu && (
         <button
           className="mobile-scrim"
-          aria-label="Fechar menu"
+          aria-hidden="true"
+          tabIndex={-1}
           onClick={() => setMobileMenu(false)}
         />
       )}
-      <aside className={"sidebar " + (mobileMenu ? "open" : "")}>
+      <aside id="workspace-navigation" className={"sidebar " + (mobileMenu ? "open" : "")}>
         <div className="brand">
           <img className="brand-logo" src="/geminesis.png" alt="Geminesis" />
+          {mobileMenu && (
+            <button type="button" className="icon-button mobile-toggle" aria-label="Fechar menu"
+              onClick={() => setMobileMenu(false)}>
+              <X size={18} />
+            </button>
+          )}
         </div>
         <div className="workspace">
           <div className="workspace-tile">
@@ -204,7 +211,9 @@ function App() {
           <div>
             <button
               className="icon-button mobile-toggle"
-              aria-label="Abrir menu"
+              aria-label={mobileMenu ? "Fechar menu de navegação" : "Abrir menu"}
+              aria-expanded={mobileMenu}
+              aria-controls="workspace-navigation"
               onClick={() => setMobileMenu(!mobileMenu)}
             >
               {mobileMenu ? <X size={20} /> : <Menu size={20} />}
@@ -220,7 +229,17 @@ function App() {
             </Button>
           </div>
         </header>
-        <main key={base + route + dataVersion}>{content}</main>
+        <main>
+          <NewVisit
+            key={base}
+            active={visitActive}
+            call={call}
+            go={go}
+            selected={visitActive ? params.get("paciente") : null}
+            questions={config.intakeQuestions}
+          />
+          {!visitActive && <div key={base + route + dataVersion}>{content}</div>}
+        </main>
       </div>
       {chat && organization && (
         <Chat

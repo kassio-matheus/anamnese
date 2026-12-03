@@ -1,24 +1,15 @@
 import { CheckField } from "@/components/ui/checkbox";
 import { DeleteVisit } from "./delete-visit";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { PatientPicker } from "./pagination";
 import {
   AudioLines,
+  Bookmark,
   Check,
   ChevronRight,
-  ClipboardList,
-  FileAudio,
-  FileText,
-  Mic,
-  Pause,
   Play,
-  Plus,
   RotateCcw,
   Save,
-  Square,
-  Upload,
   UserRound,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -35,469 +26,6 @@ import {
   VisitPdfActions,
 } from "./shared";
 import { PatientForm } from "./patients";
-
-function browserMime() {
-  return ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"].find(
-    (type) => MediaRecorder.isTypeSupported(type),
-  );
-}
-export function NewVisit({ call, go, selected }) {
-  const selectedPatient = useLoad(
-    () => (selected ? call("/patients/" + selected) : Promise.resolve(null)),
-    [call, selected],
-  );
-  const settings = useLoad(() => call("/settings"), [call]);
-  const [picked, setPicked] = useState(undefined);
-  const person = picked === undefined ? selectedPatient.value?.patient : picked;
-  const patient = person?.id;
-  const [title, setTitle] = useState("Consulta de anamnese");
-  const [mode, setMode] = useState("diarized");
-  const [samples, setSamples] = useState({});
-  const voiceSampleInputs = useRef({});
-  const [capture, setCapture] = useState("record");
-  const [consent, setConsent] = useState(false);
-  const [recording, setRecording] = useState("");
-  const [elapsed, setElapsed] = useState(0);
-  const [audio, setAudio] = useState(null);
-  const [preview, setPreview] = useState("");
-  const [transcript, setTranscript] = useState("");
-  const [modal, setModal] = useState(false);
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-  const stream = useRef(null),
-    recorder = useRef(null),
-    running = useRef(true),
-    starting = useRef(false);
-  useEffect(() => {
-    running.current = true;
-    return () => {
-      running.current = false;
-      stream.current?.getTracks().forEach((t) => t.stop());
-    };
-  }, []);
-  useEffect(() => {
-    if (recording !== "recording") return;
-    const start = Date.now();
-    const base = elapsed;
-    const timer = setInterval(
-      () => setElapsed(base + Math.floor((Date.now() - start) / 1000)),
-      250,
-    );
-    return () => clearInterval(timer);
-  }, [recording]);
-  useEffect(() => {
-    if (!audio) {
-      setPreview("");
-      return;
-    }
-    const url = URL.createObjectURL(audio);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [audio]);
-  async function start() {
-    if (!consent || starting.current) return;
-    starting.current = true;
-    setError("");
-    try {
-      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-        throw new Error(
-          "Este navegador não oferece gravação. Use o envio de arquivo.",
-        );
-      const input = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: { ideal: 1 },
-          echoCancellation: { ideal: false },
-          noiseSuppression: { ideal: false },
-          autoGainControl: { ideal: true },
-        },
-      });
-      if (!running.current) {
-        input.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      stream.current = input;
-      const mimeType = browserMime();
-      const media = new MediaRecorder(input, {
-        ...(mimeType ? { mimeType } : {}),
-        audioBitsPerSecond: 48000,
-      });
-      recorder.current = media;
-      const chunks = [];
-      let size = 0;
-      media.ondataavailable = ({ data }) => {
-        if (!data.size) return;
-        size += data.size;
-        if (size <= 24 * 1024 * 1024) chunks.push(data);
-        else if (media.state !== "inactive") media.stop();
-      };
-      media.onerror = () => {
-        setError("O navegador interrompeu a gravação. Tente novamente.");
-      };
-      media.onstop = () => {
-        input.getTracks().forEach((t) => t.stop());
-        if (!running.current) return;
-        setRecording("");
-        const type = (media.mimeType || chunks[0]?.type || "audio/webm").split(
-          ";",
-        )[0];
-        if (size > 24 * 1024 * 1024)
-          setError("A gravação excedeu 24 MB. Faça uma gravação mais curta.");
-        else if (!chunks.length) setError("Nenhum áudio foi capturado.");
-        else
-          setAudio(
-            new File(
-              chunks,
-              "consulta." +
-                (type.includes("mp4")
-                  ? "m4a"
-                  : type.includes("ogg")
-                    ? "ogg"
-                    : "webm"),
-              { type },
-            ),
-          );
-      };
-      media.start(1000);
-      setAudio(null);
-      setElapsed(0);
-      setRecording("recording");
-    } catch (err) {
-      stream.current?.getTracks().forEach((t) => t.stop());
-      setError(
-        err.name === "NotAllowedError"
-          ? "Permita o acesso ao microfone para gravar."
-          : err.message,
-      );
-    } finally {
-      starting.current = false;
-    }
-  }
-  function control(action) {
-    const media = recorder.current;
-    if (!media || media.state === "inactive") return;
-    if (action === "pause") {
-      media.pause();
-      setRecording("paused");
-    } else if (action === "resume") {
-      media.resume();
-      setRecording("recording");
-    } else {
-      media.stop();
-      setRecording("ending");
-    }
-  }
-  async function submit(e) {
-    e.preventDefault();
-    if (!patient || !consent || recording) return;
-    setSending(true);
-    setError("");
-    try {
-      const data = new FormData();
-      Object.entries({
-        patientId: patient,
-        title,
-        mode: capture === "manual" ? "manual" : mode,
-        consent: "yes",
-        duration: capture === "record" ? elapsed : 0,
-      }).forEach(([name, value]) => data.set(name, String(value)));
-      if (capture === "manual") data.set("transcript", transcript);
-      else if (audio) {
-        data.set("audio", audio);
-        if (mode === "diarized")
-          for (const [field, file] of Object.entries(samples)) {
-            if (file) data.set(field, file);
-          }
-      }
-      const result = await call("/visits", { method: "POST", data });
-      go("/consultas/" + result.id);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSending(false);
-    }
-  }
-  return (
-    <div className="page narrow">
-      <div className="breadcrumb">
-        <button onClick={() => go("/consultas")}>Consultas</button>
-        <ChevronRight size={13} />
-        Nova consulta
-      </div>
-      <div className="page-heading">
-        <div>
-          <h1>Nova consulta</h1>
-          <p>Grave ou envie a conversa para preparar a anamnese.</p>
-        </div>
-      </div>
-      <ErrorBox error={error || selectedPatient.error || settings.error} />
-      {settings.value && !settings.value.aiConnected && (
-        <div className="notice">
-          <span>
-            Configure uma chave OpenAI para processar áudio ou transcrição.
-          </span>
-          <Button type="button" onClick={() => go("/configuracoes")}>
-            Configurar
-          </Button>
-        </div>
-      )}
-      <form className="panel form-panel form-stack" onSubmit={submit}>
-        <div className="form-grid">
-          <label>
-            Paciente
-            <PatientPicker
-              call={call}
-              value={person}
-              onChange={setPicked}
-              placeholder="Paciente"
-            />
-          </label>
-          <label>
-            Título da consulta
-            <Input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={160}
-              required
-            />
-          </label>
-        </div>
-        <div>
-          <Button type="button" icon={Plus} onClick={() => setModal(true)}>
-            Cadastrar paciente
-          </Button>
-        </div>
-        <CheckField
-          checked={consent}
-          disabled={Boolean(recording)}
-          onChange={(e) => setConsent(e.target.checked)}
-        >
-          Confirmo que o paciente autorizou a gravação e o processamento da
-          conversa.
-        </CheckField>
-        <div className="tabs capture-tabs">
-          {[
-            ["record", "Gravar", Mic],
-            ["upload", "Enviar áudio", Upload],
-            ["manual", "Colar transcrição", FileText],
-          ].map(([id, label, Icon]) => (
-            <button
-              type="button"
-              key={id}
-              disabled={Boolean(recording)}
-              className={capture === id ? "selected" : ""}
-              onClick={() => {
-                setCapture(id);
-                setAudio(null);
-                setElapsed(0);
-              }}
-            >
-              <Icon size={16} />
-              {label}
-            </button>
-          ))}
-        </div>
-        {capture === "record" && (
-          <div
-            className={"recorder " + (recording === "recording" ? "live" : "")}
-          >
-            <div className="recorder-icon">
-              <AudioLines size={28} />
-            </div>
-            <strong>{time(elapsed)}</strong>
-            <p>
-              {recording === "recording"
-                ? "Gravação em andamento"
-                : recording === "paused"
-                  ? "Gravação pausada"
-                  : audio
-                    ? "Gravação pronta para envio"
-                    : "Microfone pronto para iniciar"}
-            </p>
-            <div className="row-actions">
-              {!recording && (
-                <Button
-                  type="button"
-                  icon={Mic}
-                  disabled={!consent}
-                  onClick={start}
-                >
-                  {audio ? "Gravar novamente" : "Iniciar gravação"}
-                </Button>
-              )}
-              {recording === "recording" && (
-                <Button
-                  type="button"
-                  icon={Pause}
-                  onClick={() => control("pause")}
-                >
-                  Pausar
-                </Button>
-              )}
-              {recording === "paused" && (
-                <Button
-                  type="button"
-                  icon={Play}
-                  onClick={() => control("resume")}
-                >
-                  Retomar
-                </Button>
-              )}
-              {recording && (
-                <Button
-                  type="button"
-                  icon={Square}
-                  onClick={() => control("stop")}
-                >
-                  Encerrar
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-        {capture === "upload" && (
-          <label className="dropzone">
-            <FileAudio size={23} />
-            <strong>{audio?.name || "Selecione um arquivo de áudio"}</strong>
-            <small>WebM, M4A, MP3, WAV, OGG e FLAC · até 24 MB</small>
-            <Input
-              type="file"
-              accept="audio/*,.webm,.m4a,.flac,.ogg"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file?.size > 24 * 1024 * 1024) {
-                  setAudio(null);
-                  setError("O arquivo excede 24 MB.");
-                } else {
-                  setError("");
-                  setAudio(file || null);
-                }
-              }}
-            />
-          </label>
-        )}
-        {capture === "manual" && (
-          <label>
-            Transcrição
-            <Textarea
-              rows={9}
-              required
-              value={transcript}
-              onChange={(e) => setTranscript(e.target.value)}
-              maxLength={120000}
-              placeholder="Cole as falas da consulta…"
-            />
-          </label>
-        )}
-        {preview && <audio controls src={preview} className="player" />}
-        {capture !== "manual" && (
-          <label>
-            Modo de transcrição
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="diarized">
-                Com identificação de vozes e marcas de tempo
-              </option>
-              <option value="economy">Econômico · transcrição simples</option>
-            </select>
-          </label>
-        )}
-        {capture !== "manual" && mode === "diarized" && (
-          <details className="detail-group">
-            <summary>Amostras de voz opcionais</summary>
-            <p className="muted">
-              Com autorização dos participantes, envie um trecho de 2 a 10
-              segundos por voz, gravado sem sobreposição. Cada arquivo pode ter
-              até 2 MB.
-            </p>
-            <div className="form-grid">
-              {[
-                ["clinicianVoice", "Amostra do profissional"],
-                ["patientVoice", "Amostra do paciente"],
-              ].map(([name, label]) => (
-                <div className="voice-sample" key={name}>
-                  <label>
-                    {label}
-                    <Input
-                      ref={(element) => {
-                        voiceSampleInputs.current[name] = element;
-                      }}
-                      type="file"
-                      accept="audio/*,.m4a,.webm,.wav"
-                      disabled={!consent || Boolean(recording)}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file?.size > 2 * 1024 * 1024) {
-                          event.target.value = "";
-                          setSamples((previous) => ({
-                            ...previous,
-                            [name]: null,
-                          }));
-                          setError("Cada amostra de voz deve ter até 2 MB.");
-                        } else {
-                          setSamples((previous) => ({
-                            ...previous,
-                            [name]: file,
-                          }));
-                          setError("");
-                        }
-                      }}
-                    />
-                  </label>
-                  {samples[name] && (
-                    <div className="voice-sample-file">
-                      <small>{samples[name].name}</small>
-                      <button
-                        className="link"
-                        type="button"
-                        onClick={() => {
-                          voiceSampleInputs.current[name].value = "";
-                          setSamples((previous) => ({
-                            ...previous,
-                            [name]: null,
-                          }));
-                        }}
-                      >
-                        Remover amostra
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-        <div className="modal-actions">
-          <Button type="button" onClick={() => go("/consultas")}>
-            Cancelar
-          </Button>
-          <Button
-            icon={ClipboardList}
-            variant="primary"
-            disabled={
-              sending ||
-              !consent ||
-              !patient ||
-              Boolean(recording) ||
-              !settings.value?.aiConnected ||
-              (capture === "manual" ? !transcript.trim() : !audio)
-            }
-          >
-            {sending ? "Enviando…" : "Gerar rascunho"}
-          </Button>
-        </div>
-      </form>
-      {modal && (
-        <PatientForm
-          call={call}
-          close={() => setModal(false)}
-          onSave={(record) => {
-            setPicked(record);
-            setModal(false);
-          }}
-        />
-      )}
-    </div>
-  );
-}
 
 export function Consultation({ id, call, base, go, config, startAt }) {
   const state = useLoad(() => call("/visits/" + id), [call, id]);
@@ -626,6 +154,30 @@ export function Consultation({ id, call, base, go, config, startAt }) {
         (key !== "birthDate" || /^\d{4}-\d{2}-\d{2}$/.test(value)),
     ),
   );
+  const audioReview = record.hasAudio && (
+    <div className="audio-box">
+      <audio
+        className="player"
+        preload="metadata"
+        controls
+        ref={audio}
+        onLoadedMetadata={seekOnLoad}
+        src={"/api" + base + "/visits/" + id + "/audio"}
+      />
+      {!!record.bookmarks?.length && (
+        <div className="visit-bookmarks consult-linked-bookmarks">
+          <strong>Trechos marcados</strong>
+          <div className="evidence">
+            {record.bookmarks.map((second) => (
+              <button type="button" key={second} onClick={() => seek(second)}>
+                <Bookmark size={13} /> {time(second)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
   return (
     <div className="page">
       <div className="breadcrumb">
@@ -723,6 +275,12 @@ export function Consultation({ id, call, base, go, config, startAt }) {
               </Button>
             )}
           </Empty>
+        </section>
+      )}
+      {!note && audioReview && (
+        <section className="panel consult-audio-pending">
+          <div className="panel-heading"><h2>Áudio da consulta</h2></div>
+          {audioReview}
         </section>
       )}
       {note && (
@@ -945,18 +503,7 @@ export function Consultation({ id, call, base, go, config, startAt }) {
                 </div>
                 <AudioLines size={20} />
               </div>
-              {record.hasAudio && (
-                <div className="audio-box">
-                  <audio
-                    className="player"
-                    preload="metadata"
-                    controls
-                    ref={audio}
-                    onLoadedMetadata={seekOnLoad}
-                    src={"/api" + base + "/visits/" + id + "/audio"}
-                  />
-                </div>
-              )}
+              {audioReview}
               {(record.excludedSegments?.length > 0 || showFullTranscript) && (
                 <div className="transcript-scope">
                   <div

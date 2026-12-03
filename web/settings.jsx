@@ -1,9 +1,9 @@
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { DetailInputs, orgLabels } from "./profile-fields";
-import { Building2, KeyRound, ListPlus } from "lucide-react";
+import { Building2, KeyRound, Link2, ListPlus } from "lucide-react";
 import { useState } from "react";
-import { Button, ErrorBox, Loading, TypeSelect, useLoad } from "./shared";
+import { Button, ErrorBox, Loading, Modal, TypeSelect, useLoad } from "./shared";
 
 export function Settings({ call, config, reloadMe }) {
   const state = useLoad(() => call("/settings"), [call]);
@@ -30,6 +30,8 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
   const [newField, setNewField] = useState({ label: "", prompt: "" });
   const fields = useLoad(() => call("/patient-fields"), [call]);
   const [kind, setKind] = useState(data.kind);
+  const [accessUrl, setAccessUrl] = useState("");
+  const [removeKey, setRemoveKey] = useState(false);
   const [key, setKey] = useState("");
   const [model, setModel] = useState(data.aiModel);
   const [status, setStatus] = useState({ key: "", message: "", error: "" });
@@ -115,6 +117,31 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           )}
         </form>
       </Card>
+      {!data.demo && (
+        <Card className="panel settings-panel">
+          <div className="panel-heading">
+            <span className="stat-icon mint"><Link2 size={18} /></span>
+            <div>
+              <h2>Acesso da clínica</h2>
+              <p>Abra esta clínica em outro navegador com a mesma conta, histórico e configuração de IA.</p>
+            </div>
+          </div>
+          <div className="form-panel">
+            <Button
+              type="button"
+              disabled={Boolean(status.key)}
+              onClick={() => action("access", async () => {
+                const { access } = await call("/settings/access-link", { method: "POST", data: {} });
+                const url = new URL("/", location.origin);
+                url.hash = new URLSearchParams({ acesso: access }).toString();
+                setAccessUrl(url.href);
+              }, "")}
+            >
+              Vincular outro navegador
+            </Button>
+          </div>
+        </Card>
+      )}
       <Card className="panel settings-panel">
         <div className="panel-heading">
           <span className="stat-icon lilac">
@@ -122,6 +149,9 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           </span>
           <div>
             <h2>OpenAI</h2>
+            {data.demo && (
+              <p>Você está em uma demonstração separada. Para usar a chave da sua clínica, abra o link de acesso da sua conta neste navegador.</p>
+            )}
             <p>
               {data.aiConnected
                 ? "Chave conectada neste espaço."
@@ -201,20 +231,7 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
                 <Button
                   type="button"
                   disabled={Boolean(status.key)}
-                  onClick={() =>
-                    action(
-                      "remove",
-                      async () => {
-                        await call("/settings/ai", {
-                          method: "PUT",
-                          data: { model, remove: true },
-                        });
-                        setKey("");
-                        refresh();
-                      },
-                      "Chave do espaço removida.",
-                    )
-                  }
+                  onClick={() => setRemoveKey(true)}
                 >
                   Remover chave
                 </Button>
@@ -296,6 +313,33 @@ function SettingsForm({ call, config, data, refresh, reloadMe }) {
           )}
         </div>
       </Card>
+      {accessUrl && (
+        <Modal title="Vincular outro navegador" subtitle="Use este link pessoal no outro navegador. Ele expira em 30 minutos e pode ser usado uma vez." close={() => setAccessUrl("")}>
+          <div className="form-stack">
+            <label>Link de acesso
+              <Input value={accessUrl} readOnly onFocus={(event) => event.target.select()} />
+            </label>
+            <div className="modal-actions">
+              <Button type="button" onClick={() => setAccessUrl("")}>Fechar</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {removeKey && (
+        <Modal title="Remover a chave da clínica?" subtitle="A remoção afeta todos os profissionais deste espaço." close={() => setRemoveKey(false)}>
+          <div className="modal-actions">
+            <Button type="button" onClick={() => setRemoveKey(false)}>Cancelar</Button>
+            <Button type="button" className="danger-solid" onClick={() => {
+              setRemoveKey(false);
+              action("remove", async () => {
+                await call("/settings/ai", { method: "PUT", data: { model, remove: true } });
+                setKey("");
+                refresh();
+              }, "Chave do espaço removida.");
+            }}>Confirmar remoção</Button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

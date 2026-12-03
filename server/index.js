@@ -33,6 +33,7 @@ import {
   owner,
   seal,
   openWorkspace,
+  workspaceLink,
 } from "./security.js";
 import { patientPage, patient } from "./crm.js";
 import { detailedPatient, fieldsFor, savePatient } from "./patient-details.js";
@@ -127,7 +128,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.6.0" });
+  res.json({ status: "ok", version: "0.7.0" });
 });
 app.get("/api/config", (req, res) =>
   res.json({
@@ -222,8 +223,13 @@ org.get("/settings", async (req, res) => {
     details: req.org.details,
     aiModel: req.org.ai_model,
     aiConnected: hasAI(req.org),
+    demo: req.user.demo,
     customKey: Boolean(req.org.ai_key),
   });
+});
+org.post("/settings/access-link", writeThrottle, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ access: await workspaceLink(req.user, req.org.id) });
 });
 org.patch("/settings", owner, async (req, res) => {
   const data = orgInput.partial().parse(req.body);
@@ -246,10 +252,11 @@ org.put("/settings/ai", owner, throttle(60000, 10), async (req, res) => {
     })
     .parse(req.body);
   if (data.key) await verifyKey(data.key, data.model);
-  const key = data.key ? seal(data.key) : data.remove ? null : req.org.ai_key;
-  await query(
-    "UPDATE geminios.organizations SET ai_key=$2,ai_model=$3 WHERE id=$1",
-    [req.org.id, key, data.model],
+  const { rows: [{ ai_key: key }] } = await query(
+    `UPDATE geminios.organizations
+     SET ai_key=CASE WHEN $2::text IS NOT NULL THEN $2 WHEN $3 THEN NULL ELSE ai_key END,ai_model=$4
+     WHERE id=$1 RETURNING ai_key`,
+    [req.org.id, data.key ? seal(data.key) : null, Boolean(data.remove), data.model],
   );
   res.json({
     aiConnected: Boolean(key || process.env.OPENAI_API_KEY),
@@ -312,6 +319,14 @@ const visitInput = z.object({
   consent: z.literal("yes"),
   duration: z.coerce.number().min(0).max(14400).default(0),
   transcript: z.string().trim().max(120000).default(""),
+  bookmarks: z.preprocess((value) => {
+    if (typeof value !== "string") return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
+    }
+  }, z.array(z.number().int().min(0).max(14400)).max(40).default([])),
 });
 org.get("/visits", async (req, res) => {
   const filters = pageInput
@@ -336,6 +351,9 @@ org.post("/visits", writeThrottle, uploadVisit, async (req, res) => {
   const data = visitInput.parse(req.body);
   const file = req.files?.audio?.[0];
   const usesAudio = ["diarized", "economy"].includes(data.mode);
+  if (data.bookmarks.some((second) => !usesAudio || second > data.duration))
+    throw httpError(422, "As marcas devem estar dentro da gravação.");
+  data.bookmarks = [...new Set(data.bookmarks)].sort((a, b) => a - b);
   if (usesAudio && !file)
     throw httpError(422, "Grave a consulta ou selecione um arquivo de áudio.");
   if (!usesAudio && file)

@@ -219,8 +219,11 @@ export async function ask(org, user, params) {
   if (!hasAI(org))
     return {
       ...(await localAnswer(org, user, params)),
-      providerError:
-        "Modo de busca local. Conecte a OpenAI em Configurações para conversar e realizar ações.",
+      providerError: user.demo
+        ? "O assistente está em modo de busca local nesta demonstração. Abra o link da sua clínica para usar a chave daquele espaço."
+        : org.role === "owner"
+          ? "Modo de busca local. Conecte a OpenAI em Configurações para conversar e realizar ações."
+          : "Modo de busca local. Peça ao administrador da clínica para configurar a OpenAI.",
     };
   const normalized = normalize(question);
   const clipQuestion =

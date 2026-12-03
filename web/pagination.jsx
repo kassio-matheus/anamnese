@@ -91,6 +91,7 @@ export function PatientPicker({
   onChange,
   placeholder = "Selecionar paciente",
   allowEmpty = false,
+  disabled = false,
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQuery] = useState("");
@@ -108,6 +109,7 @@ export function PatientPicker({
           role="combobox"
           aria-label={placeholder}
           aria-expanded={open}
+          disabled={disabled}
           className="patient-picker"
         >
           <span>{value?.name || placeholder}</span>

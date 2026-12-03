@@ -123,7 +123,7 @@ export async function visit(orgId, id, q = query) {
   const {
     rows: [record],
   } = await q(
-    `SELECT ${summaryColumns},v.transcript,v.speakers,v.speaker_overrides AS "speakerOverrides",v.excluded_segments AS "excludedSegments",v.note,v.captured,v.intake,v.revision,v.patient_name AS "patientName",
+    `SELECT ${summaryColumns},v.transcript,v.speakers,v.speaker_overrides AS "speakerOverrides",v.excluded_segments AS "excludedSegments",v.note,v.captured,v.intake,v.bookmarks,v.revision,v.patient_name AS "patientName",
     v.error,v.consent_at AS "consentAt",a.name AS reviewer,
     (v.mode='demo' OR EXISTS(SELECT 1 FROM geminios.audio file WHERE file.visit_id=v.id)) AS "hasAudio"
     FROM geminios.visits v LEFT JOIN geminios.accounts a ON a.id=v.approved_by WHERE v.org_id=$1 AND v.id=$2`,
@@ -189,8 +189,8 @@ export async function createVisit(org, user, input, file, references = []) {
   await transaction(async (q) => {
     await q(
       `INSERT INTO geminios.visits
-      (id,org_id,patient_id,title,created_by,consent_at,mode,duration,status,transcript,speakers,note,captured,patient_name,intake)
-      VALUES($1,$2,$3,$4,$5,now(),$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      (id,org_id,patient_id,title,created_by,consent_at,mode,duration,status,transcript,speakers,note,captured,patient_name,intake,bookmarks)
+      VALUES($1,$2,$3,$4,$5,now(),$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [
         id,
         org.id,
@@ -219,6 +219,7 @@ export async function createVisit(org, user, input, file, references = []) {
               ]
             : [],
         ),
+        JSON.stringify(input.bookmarks ?? []),
       ],
     );
     if (file)

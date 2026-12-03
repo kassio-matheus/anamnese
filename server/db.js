@@ -101,6 +101,7 @@ export const initialize = () =>
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS excluded_segments jsonb NOT NULL DEFAULT '[]';
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS intake jsonb NOT NULL DEFAULT '[]';
     ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS patient_name text;
+    ALTER TABLE geminios.visits ADD COLUMN IF NOT EXISTS bookmarks jsonb NOT NULL DEFAULT '[]';
     CREATE TABLE IF NOT EXISTS geminios.patient_details (
       org_id uuid REFERENCES geminios.organizations NOT NULL, patient_id uuid NOT NULL,
       details jsonb NOT NULL DEFAULT '{}', custom_values jsonb NOT NULL DEFAULT '{}',
