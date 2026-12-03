@@ -1,4 +1,5 @@
 import { useChatAudio } from "./chat-audio";
+import Markdown from "react-markdown";
 import { VoicePanel } from "./voice-panel";
 import {
   attachmentAccept,
@@ -25,7 +26,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Button, date, ErrorBox, Loading, time } from "./shared";
 
-export function Chat({ call, base, close, go, selection, onMutation }) {
+const answerElements = [
+  "p", "strong", "em", "ul", "ol", "li", "br", "h1", "h2", "h3",
+  "h4", "h5", "h6", "blockquote", "code", "pre", "hr",
+];
+
+export default function Chat({ call, base, close, go, selection, onMutation }) {
   const [patient, setPatient] = useState(selection?.id ? selection : null);
   const storageKey = "geminesis.thread." + base;
   const [thread, setThread] = useState(null);
@@ -591,7 +597,11 @@ export function Chat({ call, base, close, go, selection, onMutation }) {
                         ? "Busca textual"
                         : "Assistente clínico"}
                     </span>
-                    <p>{item.answer}</p>
+                    <div className="answer-markdown">
+                      <Markdown allowedElements={answerElements} skipHtml unwrapDisallowed>
+                        {item.answer}
+                      </Markdown>
+                    </div>
                     {item.pendingOutcome && (
                       <small>
                         {item.actionTitle}. Peça uma nova prévia para executar.

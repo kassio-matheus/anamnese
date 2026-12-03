@@ -131,7 +131,7 @@ app.use("/api", (req, res, next) => {
 app.use(express.json({ limit: "160kb" }));
 app.get("/healthz", async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", version: "0.8.0" });
+  res.json({ status: "ok", version: "0.8.1" });
 });
 app.get("/api/config", (req, res) =>
   res.json({

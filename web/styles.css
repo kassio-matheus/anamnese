@@ -1447,6 +1447,40 @@ fieldset:disabled {
   font-weight: 710;
   color: #4a775f;
 }
+.answer-markdown {
+  margin-top: 6px;
+}
+.answer-markdown > * + * {
+  margin-top: 8px;
+}
+.answer-markdown p {
+  white-space: pre-line;
+}
+.answer-markdown :is(ul, ol) {
+  padding-inline-start: 1.45em;
+}
+.answer-markdown ul {
+  list-style: disc;
+}
+.answer-markdown ol {
+  list-style: decimal;
+}
+.answer-markdown li + li {
+  margin-top: 4px;
+}
+.answer-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 700;
+}
+.answer-markdown blockquote {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 8px;
+}
+.answer-markdown pre {
+  white-space: pre-wrap;
+  border-radius: 5px;
+  padding: 6px;
+  background: #eaf2ed;
+}
 .references {
   display: grid;
   gap: 5px;

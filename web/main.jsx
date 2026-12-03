@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "./theme.css";
 import "./styles.css";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Building2,
@@ -19,7 +19,7 @@ import { Patient, Patients } from "./patients";
 import { Consultation } from "./consultation";
 import { NewVisit } from "./new-visit";
 import { Settings } from "./settings";
-import { Chat } from "./chat";
+const Chat = lazy(() => import("./chat"));
 
 const nav = [
   ["/", "Visão geral", LayoutGrid],
@@ -242,33 +242,35 @@ function App() {
         </main>
       </div>
       {chat && organization && (
-        <Chat
-          key={base + (chat.id || "all")}
-          call={call}
-          base={base}
-          close={() => setChat(null)}
-          go={go}
-          selection={chat}
-          onMutation={(action) => {
-            if (action.path === "/settings") reloadMe();
-            if (
-              action.method === "DELETE" &&
-              path === action.path.replace("/visits/", "/consultas/")
-            )
-              go("/consultas");
-            if (
-              ["/", "/pacientes", "/consultas", "/configuracoes"].includes(
-                path,
-              ) ||
-              path.startsWith("/pacientes/") ||
-              (path.startsWith("/consultas/") &&
-                action.path.startsWith(
-                  path.replace("/consultas/", "/visits/") + "/",
-                ))
-            )
-              setDataVersion((v) => v + 1);
-          }}
-        />
+        <Suspense fallback={null}>
+          <Chat
+            key={base + (chat.id || "all")}
+            call={call}
+            base={base}
+            close={() => setChat(null)}
+            go={go}
+            selection={chat}
+            onMutation={(action) => {
+              if (action.path === "/settings") reloadMe();
+              if (
+                action.method === "DELETE" &&
+                path === action.path.replace("/visits/", "/consultas/")
+              )
+                go("/consultas");
+              if (
+                ["/", "/pacientes", "/consultas", "/configuracoes"].includes(
+                  path,
+                ) ||
+                path.startsWith("/pacientes/") ||
+                (path.startsWith("/consultas/") &&
+                  action.path.startsWith(
+                    path.replace("/consultas/", "/visits/") + "/",
+                  ))
+              )
+                setDataVersion((v) => v + 1);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
